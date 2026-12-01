@@ -259,40 +259,89 @@ export const INITIAL_BENEFICIARIES: Beneficiary[] = [
   {
     id: 'ben-1',
     name: 'Marie Dubois',
+    countryCode: 'FR',
+    countryName: 'France',
+    countryFlag: '🇫🇷',
+    ibanCountryCode: 'FR',
     iban: 'FR76 1000 2000 3000 4000 5678 911',
     bank: 'Société Générale',
     email: 'marie.dubois@email.com',
-    phone: '+33 6 12 34 56 78'
+    phone: '+33 6 12 34 56 78',
+    phones: [
+      {
+        id: 'phone-ben-1-1',
+        countryCode: 'FR',
+        dialCode: '+33',
+        number: '6 12 34 56 78',
+        fullNumber: '+33 6 12 34 56 78'
+      }
+    ]
   },
   {
     id: 'ben-2',
     name: 'Thomas Bernard',
+    countryCode: 'FR',
+    countryName: 'France',
+    countryFlag: '🇫🇷',
+    ibanCountryCode: 'FR',
     iban: 'FR76 3002 4001 5002 0001 9876 543',
     bank: 'Crédit Agricole',
     email: 't.bernard@email.com',
-    phone: '+33 6 87 65 43 21'
+    phone: '+33 6 87 65 43 21',
+    phones: [
+      {
+        id: 'phone-ben-2-1',
+        countryCode: 'FR',
+        dialCode: '+33',
+        number: '6 87 65 43 21',
+        fullNumber: '+33 6 87 65 43 21'
+      }
+    ]
   },
   {
     id: 'ben-3',
     name: 'Paul Martin',
+    countryCode: 'FR',
+    countryName: 'France',
+    countryFlag: '🇫🇷',
+    ibanCountryCode: 'FR',
     iban: 'FR76 2002 8000 9000 1100 2233 445',
     bank: 'Banque Populaire',
-    email: 'paul.martin@email.com'
+    email: 'paul.martin@email.com',
+    phones: []
   },
   {
     id: 'ben-4',
     name: 'Julie Robert',
+    countryCode: 'FR',
+    countryName: 'France',
+    countryFlag: '🇫🇷',
+    ibanCountryCode: 'FR',
     iban: 'FR76 4000 2200 9900 8800 7766 554',
     bank: 'CIC',
     email: 'julie.robert@email.com',
-    phone: '+33 7 44 55 66 77'
+    phone: '+33 7 44 55 66 77',
+    phones: [
+      {
+        id: 'phone-ben-4-1',
+        countryCode: 'FR',
+        dialCode: '+33',
+        number: '7 44 55 66 77',
+        fullNumber: '+33 7 44 55 66 77'
+      }
+    ]
   },
   {
     id: 'ben-5',
     name: 'Entreprise ABC',
+    countryCode: 'FR',
+    countryName: 'France',
+    countryFlag: '🇫🇷',
+    ibanCountryCode: 'FR',
     iban: 'FR76 9999 8888 7777 6666 5555 444',
     bank: 'BNP Paribas',
-    email: 'finance@abc-corp.com'
+    email: 'finance@abc-corp.com',
+    phones: []
   }
 ];
 

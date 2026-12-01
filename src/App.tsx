@@ -38,10 +38,31 @@ export default function App() {
   // Shared Core States
   const [balance, setBalance] = useState<number>(38000); // Solde initial: 38 000 €
   const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
-  const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>(INITIAL_BENEFICIARIES);
+  const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>(() => {
+    try {
+      const saved = window.localStorage.getItem('ekobanque_beneficiaries_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Fallback to initial mock beneficiaries
+    }
+    return INITIAL_BENEFICIARIES;
+  });
   const [transfers, setTransfers] = useState<Transfer[]>(INITIAL_TRANSFERS);
   const [cards, setCards] = useState<Card[]>(INITIAL_CARDS);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('ekobanque_beneficiaries_v1', JSON.stringify(beneficiaries));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [beneficiaries]);
 
   // Preference Settings States
   const [darkMode, setDarkMode] = useState<boolean>(true); // Luxuriously dark by default
@@ -151,6 +172,10 @@ export default function App() {
     setBeneficiaries(prev => [completeBen, ...prev]);
   };
 
+  const handleUpdateBeneficiary = (updatedBen: Beneficiary) => {
+    setBeneficiaries(prev => prev.map(b => b.id === updatedBen.id ? updatedBen : b));
+  };
+
   const handleAddNewCard = (newCard: Card) => {
     setCards(prev => [...prev, newCard]);
   };
@@ -235,6 +260,7 @@ export default function App() {
             transfers={transfers}
             onAddTransfer={handleAddTransfer}
             onAddBeneficiary={handleAddBeneficiary}
+            onUpdateBeneficiary={handleUpdateBeneficiary}
             onAddNotification={handleAddNotification}
             formatCurrency={formatCurrency}
             balance={balance}

@@ -17,13 +17,26 @@ export interface Transaction {
   location?: string;
 }
 
+export interface BeneficiaryPhone {
+  id: string;
+  countryCode: string;
+  dialCode: string;
+  number: string;
+  fullNumber: string;
+}
+
 export interface Beneficiary {
   id: string;
   name: string;
+  countryCode?: string;
+  countryName?: string;
+  countryFlag?: string;
+  ibanCountryCode?: string;
   iban: string;
   bank: string;
   email?: string;
   phone?: string;
+  phones?: BeneficiaryPhone[];
 }
 
 export interface Transfer {
