@@ -96,12 +96,12 @@ export default function App() {
 
   // Handle Passcode Input against real SQLite backend
   const handlePinInput = async (num: string) => {
-    if (pinCode.length >= 4 || isLoggingIn) return;
+    if (pinCode.length >= 5 || isLoggingIn) return;
     const nextPin = pinCode + num;
     setPinCode(nextPin);
     setAuthError('');
 
-    if (nextPin.length === 4) {
+    if (nextPin.length === 5) {
       setIsLoggingIn(true);
       try {
         const res = await loginClient(nextPin);
@@ -111,8 +111,8 @@ export default function App() {
       } catch (err) {
         setAuthError(
           err instanceof Error
-            ? `${err.message} Essayez 1234.`
-            : 'Code d\'accès incorrect. Essayez 1234.'
+            ? err.message
+            : 'Code d\'accès incorrect.'
         );
         setPinCode('');
       } finally {
@@ -406,7 +406,7 @@ export default function App() {
 
                 {/* Enter PIN dots indicator */}
                 <div className="flex justify-center gap-4 py-3">
-                  {[0, 1, 2, 3].map((dot) => (
+                  {[0, 1, 2, 3, 4].map((dot) => (
                     <div
                       key={dot}
                       className={`w-3.5 h-3.5 rounded-full border-2 border-blue-500/60 transition-all ${
@@ -480,7 +480,7 @@ export default function App() {
                     <Fingerprint className="w-4 h-4 animate-bounce" /> Scan biométrique Face ID en cours...
                   </div>
                 ) : (
-                  'AUTHENTIFICATION SERVEUR SÉCURISÉE · PIN DE DÉMO: 1234'
+                  'AUTHENTIFICATION SERVEUR SÉCURISÉE'
                 )}
               </div>
             </motion.div>

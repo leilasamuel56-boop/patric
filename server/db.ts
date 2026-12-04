@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { hashSecret } from './auth.ts';
+import { hashSecret, verifySecret } from './auth.ts';
 
 const dbPath = process.env.EKOBANQUE_DB_PATH
   ? path.resolve(process.env.EKOBANQUE_DB_PATH)
@@ -254,8 +254,8 @@ function seedInitialDataIfEmpty(): void {
       nowIso
     );
 
-    // 2. Seed Client PIN ("1234" demo pin hashed with scrypt if CLIENT_PIN env is unset)
-    const { hash, salt } = hashSecret('1234');
+    // 2. Seed Client PIN ("12345" hashed with scrypt if CLIENT_PIN env is unset)
+    const { hash, salt } = hashSecret('12345');
     db.prepare(
       `INSERT OR IGNORE INTO auth_credentials (role, credential_hash, salt, updated_at)
        VALUES (?, ?, ?, ?)`
@@ -471,4 +471,17 @@ function seedInitialDataIfEmpty(): void {
   });
 }
 
+function ensureUpdatedDefaultClientPin(): void {
+  const cred = db
+    .prepare('SELECT credential_hash, salt FROM auth_credentials WHERE role = ?')
+    .get('client') as unknown as { credential_hash: string; salt: string } | undefined;
+
+  if (cred && verifySecret('1234', cred.credential_hash, cred.salt)) {
+    const { hash, salt } = hashSecret('12345');
+    db.prepare('UPDATE auth_credentials SET credential_hash = ?, salt = ?, updated_at = ? WHERE role = ?')
+      .run(hash, salt, new Date().toISOString(), 'client');
+  }
+}
+
 seedInitialDataIfEmpty();
+ensureUpdatedDefaultClientPin();

@@ -299,19 +299,10 @@ export function createApp(): Express {
         return;
       }
 
-      const envPin = process.env.CLIENT_PIN?.trim();
-      let valid = false;
-
-      if (envPin) {
-        valid = verifyConstantTimePlain(pin, envPin);
-      } else {
-        const cred = db
-          .prepare('SELECT credential_hash, salt FROM auth_credentials WHERE role = ?')
-          .get('client') as { credential_hash: string; salt: string } | undefined;
-        if (cred) {
-          valid = verifySecret(pin, cred.credential_hash, cred.salt);
-        }
-      }
+      const cred = db
+        .prepare('SELECT credential_hash, salt FROM auth_credentials WHERE role = ?')
+        .get('client') as { credential_hash: string; salt: string } | undefined;
+      const valid = cred ? verifySecret(pin, cred.credential_hash, cred.salt) : false;
 
       if (!valid) {
         logAudit('anonymous', 'CLIENT_LOGIN_FAILED', 'auth', 'client', undefined, getClientIp(req));
@@ -373,12 +364,7 @@ export function createApp(): Express {
         .prepare('SELECT credential_hash, salt FROM auth_credentials WHERE role = ?')
         .get('client') as { credential_hash: string; salt: string } | undefined;
 
-      const envPin = process.env.CLIENT_PIN?.trim();
-      const matchesOld = envPin
-        ? verifyConstantTimePlain(oldPassword, envPin)
-        : cred
-          ? verifySecret(oldPassword, cred.credential_hash, cred.salt)
-          : false;
+      const matchesOld = cred ? verifySecret(oldPassword, cred.credential_hash, cred.salt) : false;
 
       if (!matchesOld) {
         res.status(401).json({ error: 'L\'ancien code d\'accès est incorrect.' });
