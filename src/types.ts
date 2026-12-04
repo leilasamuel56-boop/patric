@@ -93,6 +93,8 @@ export interface Transfer {
   suspensionReason?: string;
   reviewOutcome?: string;
   provider?: string;
+  providerStatus?: string;
+  providerTransferId?: string;
 }
 
 export interface Card {

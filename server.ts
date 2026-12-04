@@ -107,7 +107,9 @@ function mapTransferFromTransaction(row: TransactionRow) {
     status,
     suspensionReason: row.suspension_reason || undefined,
     reviewOutcome: row.review_outcome || 'none',
-    provider: row.provider
+    provider: row.provider,
+    providerStatus: row.provider_status || undefined,
+    providerTransferId: row.provider_transfer_id || undefined
   };
 }
 

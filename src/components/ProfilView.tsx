@@ -201,7 +201,7 @@ export default function ProfilView({
 
               <div className="flex justify-between items-center py-2.5 border-b border-slate-50 dark:border-slate-850">
                 <span className="text-slate-400 flex items-center gap-1.5 font-semibold"><Mail className="w-4 h-4 text-blue-500" /> E-mail</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">gerad.lopez@apex-banque.com</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">gerad.lopez@ekobanque-demo.fr</span>
               </div>
 
               <div className="flex justify-between items-center py-2.5 border-b border-slate-50 dark:border-slate-850">

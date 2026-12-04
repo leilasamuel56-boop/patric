@@ -657,7 +657,7 @@ export default function HomeView({
                 <div className="flex justify-between items-start border-b border-slate-200 dark:border-slate-800 pb-4">
                   <div>
                     <h4 className="text-sm font-bold text-blue-600 dark:text-blue-400 uppercase tracking-widest font-mono">EKO BANQUE — DÉMONSTRATION</h4>
-                    <p className="text-[10px] text-slate-400 mt-1">Établissement de crédit agréé</p>
+                    <p className="text-[10px] text-slate-400 mt-1">Interface bancaire de démonstration</p>
                   </div>
                   <div className="text-right">
                     <span className="px-2 py-0.5 bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-400 font-semibold rounded uppercase tracking-wider text-[10px]">RELEVÉ D'IDENTITÉ BANCAIRE</span>

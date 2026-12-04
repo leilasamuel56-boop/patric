@@ -496,8 +496,8 @@ export async function executeTransfer(
     const notifTitle = holdForReview
       ? 'Virement suspendu pour contrôle'
       : isScheduledFuture
-        ? 'Virement programmé'
-        : 'Virement exécuté';
+        ? 'Virement programmé (démonstration)'
+        : 'Virement enregistré (démonstration)';
     const notifMessage = holdForReview
       ? `Votre virement ${reference} de ${(amountCents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' })} vers ${beneficiaryName} est temporairement suspendu pour vérification (24-72h).`
       : `Votre virement ${reference} de ${(amountCents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' })} vers ${beneficiaryName} a bien été débité.`;

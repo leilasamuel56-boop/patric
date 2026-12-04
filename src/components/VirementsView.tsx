@@ -758,103 +758,127 @@ export default function VirementsView({
               </motion.div>
             )}
 
-            {/* Step 4: Success Screen */}
-            {currentStep === 'success' && selectedBen && (
-              <motion.div 
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="space-y-5 text-center py-4"
-              >
-                <div className={`mx-auto p-4 rounded-full w-20 h-20 flex items-center justify-center shadow-lg ${
-                  completedTransfer?.status === 'En attente' || completedTransfer?.status === 'Suspendu' || completedTransfer?.status === 'Programmé'
-                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 shadow-amber-500/10'
-                    : completedTransfer?.status === 'Échoué'
-                      ? 'bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 shadow-red-500/10'
-                      : completedTransfer?.status === 'Annulé' || completedTransfer?.status === 'Bloqué'
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shadow-slate-500/10'
-                        : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 shadow-emerald-500/10'
-                }`}>
-                  {completedTransfer?.status === 'En attente' || completedTransfer?.status === 'Suspendu' || completedTransfer?.status === 'Programmé' || completedTransfer?.status === 'Échoué' ? (
-                    <AlertCircle className="w-12 h-12" />
-                  ) : completedTransfer?.status === 'Annulé' || completedTransfer?.status === 'Bloqué' ? (
-                    <X className="w-12 h-12" />
-                  ) : (
-                    <CheckCircle2 className="w-12 h-12" />
-                  )}
-                </div>
+            {/* Step 4: Confirmation Screen */}
+            {currentStep === 'success' && selectedBen && (() => {
+              const isOfficialBankConfirmed = Boolean(
+                completedTransfer?.provider &&
+                  completedTransfer.provider !== 'internal_ledger' &&
+                  completedTransfer.providerStatus === 'settled' &&
+                  (completedTransfer.status === 'Validé' || completedTransfer.status === 'Envoyé')
+              );
+              const isPendingOrHold =
+                completedTransfer?.status === 'En attente' ||
+                completedTransfer?.status === 'Suspendu' ||
+                completedTransfer?.status === 'Programmé';
+              const isFailed = completedTransfer?.status === 'Échoué';
+              const isCancelled =
+                completedTransfer?.status === 'Annulé' || completedTransfer?.status === 'Bloqué';
 
-                <div>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50 mb-2">
-                    Opération de démonstration
-                  </span>
-                  <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-                    {completedTransfer?.status === 'En attente' || completedTransfer?.status === 'Suspendu' || completedTransfer?.status === 'Programmé'
-                      ? 'Virement de démonstration en attente'
-                      : completedTransfer?.status === 'Échoué'
-                        ? 'Virement de démonstration échoué'
-                        : completedTransfer?.status === 'Annulé' || completedTransfer?.status === 'Bloqué'
-                          ? 'Virement de démonstration annulé'
-                          : 'Virement de démonstration validé'}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto">
-                    Cette opération de démonstration met à jour votre solde d'essai et l'historique des virements. Aucun transfert bancaire réel n'est exécuté.
-                  </p>
-                  {completedTransfer?.suspensionReason && (
-                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 max-w-sm mx-auto">
-                      {completedTransfer.suspensionReason}
-                    </p>
-                  )}
-                </div>
-
-                {/* Professional Confirmation Summary Card */}
-                <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl text-xs space-y-2.5 text-left max-w-sm mx-auto border border-slate-100 dark:border-slate-800">
-                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                    <span>Montant</span>
-                    <span className="text-base font-bold font-mono text-slate-900 dark:text-white">
-                      {formatCurrency(completedTransfer?.amount ?? (parseFloat(transferAmount) || 0))}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                    <span>Bénéficiaire</span>
-                    <span className="font-bold text-slate-900 dark:text-slate-100 truncate max-w-[190px]">
-                      {completedTransfer?.beneficiaryName || selectedBen.name}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                    <span>Date</span>
-                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                      {completedTransfer?.date || transferDate}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                    <span>Heure</span>
-                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                      {completedTransfer?.time || new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                    <span>Référence unique</span>
-                    <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
-                      {completedTransfer?.reference || 'VIR-DEMO'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400 pt-2 border-t border-dashed border-slate-200 dark:border-slate-800">
-                    <span>Statut</span>
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getTransferStatusColor(completedTransfer?.status || 'Validé')}`}>
-                      {completedTransfer?.status || 'Validé'}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  id="done-transfer-btn"
-                  onClick={handleResetTransferFlow}
-                  className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-2xl transition"
+              return (
+                <motion.div 
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="space-y-5 text-center py-4"
                 >
-                  Faire un autre virement
-                </button>
-              </motion.div>
-            )}
+                  <div className={`mx-auto p-4 rounded-full w-20 h-20 flex items-center justify-center shadow-lg ${
+                    isPendingOrHold
+                      ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 shadow-amber-500/10'
+                      : isFailed
+                        ? 'bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 shadow-red-500/10'
+                        : isCancelled
+                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shadow-slate-500/10'
+                          : isOfficialBankConfirmed
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 shadow-emerald-500/10'
+                            : 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 shadow-blue-500/10'
+                  }`}>
+                    {isPendingOrHold || isFailed ? (
+                      <AlertCircle className="w-12 h-12" />
+                    ) : isCancelled ? (
+                      <X className="w-12 h-12" />
+                    ) : (
+                      <CheckCircle2 className="w-12 h-12" />
+                    )}
+                  </div>
+
+                  <div>
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50 mb-2">
+                      {isOfficialBankConfirmed
+                        ? 'Confirmation prestataire bancaire'
+                        : 'Mode démonstration (hors connexion bancaire)'}
+                    </span>
+                    <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                      {isOfficialBankConfirmed
+                        ? 'Virement exécuté'
+                        : isPendingOrHold
+                          ? 'Virement de démonstration en attente'
+                          : isFailed
+                            ? 'Virement de démonstration échoué'
+                            : isCancelled
+                              ? 'Virement de démonstration annulé'
+                              : 'Enregistrement local (démonstration)'}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto">
+                      {isOfficialBankConfirmed
+                        ? 'Le prestataire bancaire a confirmé la réussite de ce transfert et son enregistrement dans votre historique.'
+                        : 'Aucune connexion bancaire officielle n\'est active : cette opération met uniquement à jour votre solde et votre historique de démonstration, sans transfert bancaire réel.'}
+                    </p>
+                    {completedTransfer?.suspensionReason && (
+                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 max-w-sm mx-auto">
+                        {completedTransfer.suspensionReason}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Professional Confirmation Summary Card */}
+                  <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl text-xs space-y-2.5 text-left max-w-sm mx-auto border border-slate-100 dark:border-slate-800">
+                    <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                      <span>Montant</span>
+                      <span className="text-base font-bold font-mono text-slate-900 dark:text-white">
+                        {formatCurrency(completedTransfer?.amount ?? (parseFloat(transferAmount) || 0))}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                      <span>Bénéficiaire</span>
+                      <span className="font-bold text-slate-900 dark:text-slate-100 truncate max-w-[190px]">
+                        {completedTransfer?.beneficiaryName || selectedBen.name}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                      <span>Date</span>
+                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                        {completedTransfer?.date || transferDate}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                      <span>Heure</span>
+                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                        {completedTransfer?.time || new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                      <span>Référence bancaire</span>
+                      <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                        {completedTransfer?.providerTransferId || completedTransfer?.reference || 'VIR-DEMO'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-slate-500 dark:text-slate-400 pt-2 border-t border-dashed border-slate-200 dark:border-slate-800">
+                      <span>Statut</span>
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getTransferStatusColor(completedTransfer?.status || 'Validé')}`}>
+                        {completedTransfer?.status || 'Validé'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    id="done-transfer-btn"
+                    onClick={handleResetTransferFlow}
+                    className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-2xl transition"
+                  >
+                    Faire un autre virement
+                  </button>
+                </motion.div>
+              );
+            })()}
           </div>
 
           {/* Transfer History Logs */}
