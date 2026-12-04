@@ -24,6 +24,7 @@ interface ProfilViewProps {
   currency: 'EUR' | 'USD' | 'GBP';
   onChangeCurrency: (curr: 'EUR' | 'USD' | 'GBP') => void;
   onLogout: () => void;
+  onChangePassword?: (oldPassword: string, newPassword: string) => Promise<void>;
   onAddNotification: (title: string, message: string, type: 'salary' | 'payment' | 'security' | 'transfer' | 'beneficiary') => void;
   formatCurrency: (value: number) => string;
 }
@@ -39,6 +40,7 @@ export default function ProfilView({
   currency,
   onChangeCurrency,
   onLogout,
+  onChangePassword,
   onAddNotification,
   formatCurrency
 }: ProfilViewProps) {
@@ -73,14 +75,14 @@ export default function ProfilView({
     setTimeout(() => setCopiedField(null), 2000);
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!oldPass || !newPass || !confirmPass) {
       setPassError('Veuillez remplir tous les champs.');
       return;
     }
-    if (newPass.length < 6) {
-      setPassError('Le nouveau mot de passe doit contenir au moins 6 caractères.');
+    if (newPass.length < 4) {
+      setPassError('Le nouveau code doit contenir au moins 4 caractères.');
       return;
     }
     if (newPass !== confirmPass) {
@@ -88,21 +90,29 @@ export default function ProfilView({
       return;
     }
 
-    onAddNotification(
-      'Sécurité modifiée',
-      'Votre mot de passe d\'accès a été changé avec succès.',
-      'security'
-    );
+    try {
+      if (onChangePassword) {
+        await onChangePassword(oldPass, newPass);
+      }
 
-    setPassSuccess(true);
-    setPassError('');
-    setTimeout(() => {
-      setShowPasswordModal(false);
-      setPassSuccess(false);
-      setOldPass('');
-      setNewPass('');
-      setConfirmPass('');
-    }, 1500);
+      onAddNotification(
+        'Sécurité modifiée',
+        'Votre code d\'accès a été mis à jour avec succès.',
+        'security'
+      );
+
+      setPassSuccess(true);
+      setPassError('');
+      setTimeout(() => {
+        setShowPasswordModal(false);
+        setPassSuccess(false);
+        setOldPass('');
+        setNewPass('');
+        setConfirmPass('');
+      }, 1500);
+    } catch (err) {
+      setPassError(err instanceof Error ? err.message : 'Erreur lors du changement de mot de passe.');
+    }
   };
 
   const handleSendSupportMessage = (e: React.FormEvent) => {

@@ -42,32 +42,31 @@ export default function TransactionsView({
     return ['Toutes', ...Array.from(list)];
   }, [transactions]);
 
-  // Date helper to check ranges relative to current date (July 11, 2026)
+  // Date helper to check ranges relative to current real date
   const isWithinPeriod = (txDateStr: string, period: PeriodFilter): boolean => {
     if (period === 'tout') return true;
 
     const txDate = new Date(txDateStr);
-    const currentDate = new Date('2026-07-11');
+    const currentDate = new Date();
+    const todayIso = currentDate.toISOString().slice(0, 10);
 
     if (period === 'aujourd_hui') {
-      return txDateStr === '2026-07-11';
+      return txDateStr === todayIso;
     }
 
     if (period === 'semaine') {
-      // Calculate the start of the week (Sunday to Saturday)
-      const diff = currentDate.getDate() - currentDate.getDay();
-      const startOfWeek = new Date(currentDate.setDate(diff));
+      const copy = new Date(currentDate);
+      const diff = copy.getDate() - copy.getDay();
+      const startOfWeek = new Date(copy.setDate(diff));
       startOfWeek.setHours(0, 0, 0, 0);
       return txDate >= startOfWeek;
     }
 
     if (period === 'mois') {
-      // July 2026
       return txDate.getMonth() === currentDate.getMonth() && txDate.getFullYear() === currentDate.getFullYear();
     }
 
     if (period === 'annee') {
-      // 2026
       return txDate.getFullYear() === currentDate.getFullYear();
     }
 
@@ -128,8 +127,10 @@ export default function TransactionsView({
   };
 
   const formatDateFrench = (dateStr: string) => {
-    if (dateStr === '2026-07-11') return "Aujourd'hui";
-    if (dateStr === '2026-07-10') return 'Hier';
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const yesterdayIso = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    if (dateStr === todayIso) return "Aujourd'hui";
+    if (dateStr === yesterdayIso) return 'Hier';
     
     const date = new Date(dateStr);
     return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -301,9 +302,17 @@ export default function TransactionsView({
 
                 <div className="text-right">
                   <p className={`text-base font-bold font-mono ${tx.amount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
-                    {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' })}
+                    {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString('fr-FR', { style: 'currency', currency: tx.currency || 'EUR' })}
                   </p>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 mt-1.5 border border-slate-200/40 dark:border-slate-700/50">
+                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold mt-1.5 border ${
+                    tx.status === 'suspendu'
+                      ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300 border-amber-200 dark:border-amber-800/50'
+                      : tx.status === 'bloqué' || tx.status === 'échoué'
+                        ? 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300 border-red-200 dark:border-red-800/50'
+                        : tx.status === 'en_cours' || tx.status === 'programmé'
+                          ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-300 border-blue-200 dark:border-blue-800/50'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200/40 dark:border-slate-700/50'
+                  }`}>
                     {tx.status === 'validé' ? 'Paiement validé' : tx.status}
                   </span>
                 </div>
@@ -351,20 +360,40 @@ export default function TransactionsView({
                   {selectedTransaction.amount > 0 ? '+' : ''}
                   {formatCurrency(selectedTransaction.amount)}
                 </p>
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 mt-3 font-mono">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                  Paiement validé
+                <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border mt-3 font-mono ${
+                  selectedTransaction.status === 'suspendu'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    : selectedTransaction.status === 'bloqué' || selectedTransaction.status === 'échoué'
+                      ? 'bg-red-500/20 text-red-300 border-red-500/30'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                }`}>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {selectedTransaction.status === 'validé' ? 'Paiement validé' : selectedTransaction.status}
                 </div>
               </div>
 
               {/* Receipt Information Grid */}
-              <div className="p-6 space-y-4 text-slate-800 dark:text-slate-100">
+              <div className="p-6 space-y-4 text-slate-800 dark:text-slate-100 max-h-[60vh] overflow-y-auto">
                 <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800 text-xs text-slate-400 uppercase tracking-widest font-mono">
                   <ReceiptText className="w-4 h-4 text-blue-500" />
                   Détails du reçu
                 </div>
 
                 <div className="grid grid-cols-2 gap-y-4 gap-x-2 text-xs">
+                  {selectedTransaction.senderName && (
+                    <div>
+                      <span className="text-slate-400 block mb-0.5">Expéditeur</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{selectedTransaction.senderName}</span>
+                    </div>
+                  )}
+
+                  {selectedTransaction.beneficiaryName && (
+                    <div>
+                      <span className="text-slate-400 block mb-0.5">Bénéficiaire</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{selectedTransaction.beneficiaryName}</span>
+                    </div>
+                  )}
+
                   <div>
                     <span className="text-slate-400 block mb-0.5">Catégorie</span>
                     <span className="font-bold flex items-center gap-1.5 text-slate-800 dark:text-slate-200">
@@ -391,12 +420,40 @@ export default function TransactionsView({
                     <span className="font-bold font-mono text-slate-800 dark:text-slate-200">{selectedTransaction.reference}</span>
                   </div>
 
-                  <div className="col-span-2">
+                  <div>
+                    <span className="text-slate-400 block mb-0.5">Devise & Frais</span>
+                    <span className="font-bold font-mono text-slate-800 dark:text-slate-200">
+                      {selectedTransaction.currency || 'EUR'} · {selectedTransaction.feeAmount ? formatCurrency(selectedTransaction.feeAmount) : '0,00 €'}
+                    </span>
+                  </div>
+
+                  <div>
                     <span className="text-slate-400 block mb-0.5">Localisation</span>
                     <span className="font-bold flex items-center gap-1.5 text-slate-800 dark:text-slate-200">
                       <MapPin className="w-3.5 h-3.5 text-blue-500" /> {selectedTransaction.location || 'Sans localisation'}
                     </span>
                   </div>
+
+                  {selectedTransaction.recipientIban && (
+                    <div className="col-span-2">
+                      <span className="text-slate-400 block mb-0.5">IBAN</span>
+                      <span className="font-bold font-mono text-slate-800 dark:text-slate-200 break-all">{selectedTransaction.recipientIban}</span>
+                    </div>
+                  )}
+
+                  {selectedTransaction.recipientEmail && (
+                    <div className="col-span-2">
+                      <span className="text-slate-400 block mb-0.5">E-mail du destinataire</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200 break-all">{selectedTransaction.recipientEmail}</span>
+                    </div>
+                  )}
+
+                  {selectedTransaction.suspensionReason && (
+                    <div className="col-span-2 bg-amber-50 dark:bg-amber-950/30 p-3 rounded-xl border border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-300">
+                      <span className="text-[10px] font-mono block mb-1 font-semibold uppercase">Motif réel enregistré</span>
+                      {selectedTransaction.suspensionReason}
+                    </div>
+                  )}
 
                   {selectedTransaction.notes && (
                     <div className="col-span-2 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-100 dark:border-slate-800 text-slate-600 dark:text-slate-400 italic">

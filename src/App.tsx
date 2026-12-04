@@ -3,74 +3,86 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Home, Send, ReceiptText, CreditCard, User, Bell, 
-  Lock, Fingerprint, ShieldCheck, Sparkles, X, RotateCcw
+import {
+  Home, Send, ReceiptText, CreditCard, User, Bell,
+  Lock, Fingerprint, ShieldCheck, X
 } from 'lucide-react';
 
 import { Transaction, Beneficiary, Transfer, Card, AppNotification } from './types';
-import { 
-  INITIAL_TRANSACTIONS, 
-  INITIAL_BENEFICIARIES, 
-  INITIAL_TRANSFERS, 
-  INITIAL_CARDS, 
-  INITIAL_NOTIFICATIONS 
-} from './data/mockData';
+import {
+  changeClientPassword,
+  createBeneficiaryApi,
+  createCardApi,
+  executeTransferApi,
+  fetchBootstrap,
+  loginBiometric,
+  loginClient,
+  markAllNotificationsReadApi,
+  markNotificationReadApi,
+  updateBeneficiaryApi,
+  updateCardApi,
+  type BootstrapPayload
+} from './services/api';
 
 import HomeView from './components/HomeView';
 import TransactionsView from './components/TransactionsView';
-import VirementsView from './components/VirementsView';
+import VirementsView, { type ExecuteTransferSubmission } from './components/VirementsView';
 import CartesView from './components/CartesView';
 import ProfilView from './components/ProfilView';
+import AdminDashboardView from './components/AdminDashboardView';
 
 export default function App() {
-  // Authentication states
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  // Authentication states (tokens kept strictly in React memory)
+  const [clientToken, setClientToken] = useState<string | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [showAdminPanel, setShowAdminPanel] = useState<boolean>(false);
+
   const [pinCode, setPinCode] = useState('');
   const [authError, setAuthError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isBiometricsScanning, setIsBiometricsScanning] = useState(false);
 
   // Active Tab State
   const [activeTab, setActiveTab] = useState<string>('accueil');
 
-  // Shared Core States
-  const [balance, setBalance] = useState<number>(38000); // Solde initial: 38 000 €
-  const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
-  const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>(() => {
-    try {
-      const saved = window.localStorage.getItem('ekobanque_beneficiaries_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Fallback to initial mock beneficiaries
-    }
-    return INITIAL_BENEFICIARIES;
-  });
-  const [transfers, setTransfers] = useState<Transfer[]>(INITIAL_TRANSFERS);
-  const [cards, setCards] = useState<Card[]>(INITIAL_CARDS);
-  const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('ekobanque_beneficiaries_v1', JSON.stringify(beneficiaries));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [beneficiaries]);
+  // Server-backed Core Banking States
+  const [balance, setBalance] = useState<number>(38000);
+  const [reservedBalance, setReservedBalance] = useState<number>(0);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [cards, setCards] = useState<Card[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
   // Preference Settings States
-  const [darkMode, setDarkMode] = useState<boolean>(true); // Luxuriously dark by default
+  const [darkMode, setDarkMode] = useState<boolean>(true);
   const [language, setLanguage] = useState<'FR' | 'EN'>('FR');
   const [currency, setCurrency] = useState<'EUR' | 'USD' | 'GBP'>('EUR');
 
   // Global details sheet state
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+
+  const applyBootstrap = useCallback((data: BootstrapPayload) => {
+    setBalance(data.account.availableBalance);
+    setReservedBalance(data.account.reservedBalance);
+    setTransactions(data.transactions);
+    setTransfers(data.transfers);
+    setBeneficiaries(data.beneficiaries);
+    setCards(data.cards);
+    setNotifications(data.notifications);
+  }, []);
+
+  const refreshClientState = useCallback(async () => {
+    if (!clientToken) return;
+    try {
+      const data = await fetchBootstrap(clientToken);
+      applyBootstrap(data);
+    } catch {
+      // If token expired, session will require re-auth on action
+    }
+  }, [clientToken, applyBootstrap]);
 
   // Synchronize Dark Mode Class on Document
   useEffect(() => {
@@ -82,146 +94,165 @@ export default function App() {
     }
   }, [darkMode]);
 
-  // Handle Passcode Input
-  const handlePinInput = (num: string) => {
-    if (pinCode.length >= 4) return;
+  // Handle Passcode Input against real SQLite backend
+  const handlePinInput = async (num: string) => {
+    if (pinCode.length >= 4 || isLoggingIn) return;
     const nextPin = pinCode + num;
     setPinCode(nextPin);
     setAuthError('');
 
-    // Check if passcode is correct (Correct PIN is "1234" for this premium demo)
-    if (nextPin === '1234') {
-      setTimeout(() => {
-        setIsAuthenticated(true);
+    if (nextPin.length === 4) {
+      setIsLoggingIn(true);
+      try {
+        const res = await loginClient(nextPin);
+        applyBootstrap(res.bootstrap);
+        setClientToken(res.token);
         setPinCode('');
-        handleAddNotification(
-          'Connexion réussie',
-          'Ravi de vous revoir, M. Lopez. Votre session est entièrement sécurisée.',
-          'security'
+      } catch (err) {
+        setAuthError(
+          err instanceof Error
+            ? `${err.message} Essayez 1234.`
+            : 'Code d\'accès incorrect. Essayez 1234.'
         );
-      }, 300);
-    } else if (nextPin.length === 4) {
-      // Wrong PIN
-      setTimeout(() => {
-        setAuthError('Code d\'accès incorrect. Essayez 1234.');
         setPinCode('');
-      }, 400);
+      } finally {
+        setIsLoggingIn(false);
+      }
     }
   };
 
   const handleBackspace = () => {
-    setPinCode(prev => prev.slice(0, -1));
+    setPinCode((prev) => prev.slice(0, -1));
   };
 
-  // Simulate Biometric login
-  const handleBiometricLogin = () => {
+  // Biometric login against backend token issuer
+  const handleBiometricLogin = async () => {
+    if (isBiometricsScanning || isLoggingIn) return;
     setIsBiometricsScanning(true);
     setAuthError('');
 
-    setTimeout(() => {
-      setIsAuthenticated(true);
-      setIsBiometricsScanning(false);
-      handleAddNotification(
-        'Connexion biométrique',
-        'Face ID validé. Accès sécurisé à vos comptes Apex.',
-        'security'
+    try {
+      const [res] = await Promise.all([
+        loginBiometric(),
+        new Promise((resolve) => setTimeout(resolve, 1100))
+      ]);
+      applyBootstrap(res.bootstrap);
+      setClientToken(res.token);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Erreur d\'authentification biométrique.'
       );
-    }, 1800);
+    } finally {
+      setIsBiometricsScanning(false);
+    }
   };
 
   // Logout Handler
   const handleLogout = () => {
-    setIsAuthenticated(false);
+    setClientToken(null);
+    setShowAdminPanel(false);
     setPinCode('');
     setActiveTab('accueil');
+    setSelectedTx(null);
   };
 
-  // State modification helpers
-  const handleDeductBalance = (amount: number) => {
-    setBalance(prev => prev - amount);
-  };
-
-  const handleAddTransfer = (newTransfer: Omit<Transfer, 'id'>) => {
-    const completeTransfer: Transfer = {
-      ...newTransfer,
-      id: `tr-added-${Date.now()}`
+  // Real Backend-Backed State Actions
+  const handleExecuteTransfer = async (payload: ExecuteTransferSubmission) => {
+    if (!clientToken) {
+      throw new Error('Session expirée. Veuillez vous reconnecter.');
+    }
+    const res = await executeTransferApi(clientToken, payload);
+    setBalance(res.account.availableBalance);
+    setReservedBalance(res.account.reservedBalance);
+    await refreshClientState();
+    return {
+      transaction: res.transaction,
+      transfer: res.transfer
     };
-    setTransfers(prev => [completeTransfer, ...prev]);
-
-    // Also inject as an official transaction in ledger
-    const txFromTransfer: Transaction = {
-      id: `tx-added-${Date.now()}`,
-      name: newTransfer.beneficiaryName,
-      date: newTransfer.date,
-      time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
-      amount: -newTransfer.amount, // negative
-      category: 'Virement',
-      status: 'validé',
-      paymentMethod: 'Virement',
-      reference: `VIR-${Math.floor(Math.random() * 900000 + 100000)}`,
-      notes: newTransfer.reason
-    };
-    setTransactions(prev => [txFromTransfer, ...prev]);
   };
 
-  const handleAddBeneficiary = (newBen: Omit<Beneficiary, 'id'>) => {
-    const completeBen: Beneficiary = {
-      ...newBen,
-      id: `ben-added-${Date.now()}`
-    };
-    setBeneficiaries(prev => [completeBen, ...prev]);
+  const handleAddBeneficiary = async (newBen: Omit<Beneficiary, 'id'>) => {
+    if (!clientToken) {
+      throw new Error('Session expirée. Veuillez vous reconnecter.');
+    }
+    const res = await createBeneficiaryApi(clientToken, newBen);
+    setBeneficiaries((prev) => [res.beneficiary, ...prev]);
+    await refreshClientState();
   };
 
-  const handleUpdateBeneficiary = (updatedBen: Beneficiary) => {
-    setBeneficiaries(prev => prev.map(b => b.id === updatedBen.id ? updatedBen : b));
+  const handleUpdateBeneficiary = async (updatedBen: Beneficiary) => {
+    if (!clientToken) {
+      throw new Error('Session expirée. Veuillez vous reconnecter.');
+    }
+    const res = await updateBeneficiaryApi(clientToken, updatedBen);
+    setBeneficiaries((prev) => prev.map((b) => (b.id === res.beneficiary.id ? res.beneficiary : b)));
   };
 
-  const handleAddNewCard = (newCard: Card) => {
-    setCards(prev => [...prev, newCard]);
+  const handleAddNewCard = async (newCard: Card) => {
+    if (!clientToken) return;
+    const res = await createCardApi(clientToken, newCard);
+    setCards((prev) => [...prev, res.card]);
   };
 
-  const handleUpdateCardSettings = (cardId: string, settings: Partial<Card>) => {
-    setCards(prev => prev.map(c => c.id === cardId ? { ...c, ...settings } : c));
+  const handleUpdateCardSettings = async (cardId: string, settings: Partial<Card>) => {
+    if (!clientToken) return;
+    setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, ...settings } : c)));
+    try {
+      const res = await updateCardApi(clientToken, cardId, settings);
+      setCards((prev) => prev.map((c) => (c.id === cardId ? res.card : c)));
+    } catch {
+      await refreshClientState();
+    }
   };
 
   const handleAddNotification = (
-    title: string, 
-    message: string, 
+    title: string,
+    message: string,
     type: 'salary' | 'payment' | 'security' | 'transfer' | 'beneficiary'
   ) => {
     const newNotif: AppNotification = {
-      id: `notif-${Date.now()}`,
+      id: `notif-local-${Date.now()}`,
       title,
       message,
-      date: '2026-07-11',
+      date: new Date().toISOString().slice(0, 10),
       time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
       read: false,
       type
     };
-    setNotifications(prev => [newNotif, ...prev]);
+    setNotifications((prev) => [newNotif, ...prev]);
   };
 
-  const handleMarkNotificationRead = (notifId: string) => {
-    setNotifications(prev => prev.map(n => n.id === notifId ? { ...n, read: true } : n));
+  const handleMarkNotificationRead = async (notifId: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, read: true } : n)));
+    if (clientToken && !notifId.startsWith('notif-local-')) {
+      await markNotificationReadApi(clientToken, notifId).catch(() => undefined);
+    }
   };
 
-  const handleMarkAllNotificationsRead = () => {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+  const handleMarkAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (clientToken) {
+      await markAllNotificationsReadApi(clientToken).catch(() => undefined);
+    }
+  };
+
+  const handleChangePassword = async (oldPassword: string, newPassword: string) => {
+    if (!clientToken) {
+      throw new Error('Session expirée.');
+    }
+    await changeClientPassword(clientToken, oldPassword, newPassword);
   };
 
   // Currency Converter formatter
   const formatCurrency = (value: number) => {
     let rate = 1;
-    let symbol = '€';
     let code = 'EUR';
 
     if (currency === 'USD') {
       rate = 1.09;
-      symbol = '$';
       code = 'USD';
     } else if (currency === 'GBP') {
       rate = 0.85;
-      symbol = '£';
       code = 'GBP';
     }
 
@@ -233,7 +264,6 @@ export default function App() {
     });
   };
 
-  // Render proper screen view based on active tab
   const renderTabContent = () => {
     switch (activeTab) {
       case 'accueil':
@@ -251,6 +281,7 @@ export default function App() {
             onAddNotification={handleAddNotification}
             formatCurrency={formatCurrency}
             balance={balance}
+            reservedBalance={reservedBalance}
           />
         );
       case 'virements':
@@ -258,13 +289,12 @@ export default function App() {
           <VirementsView
             beneficiaries={beneficiaries}
             transfers={transfers}
-            onAddTransfer={handleAddTransfer}
+            onExecuteTransfer={handleExecuteTransfer}
             onAddBeneficiary={handleAddBeneficiary}
             onUpdateBeneficiary={handleUpdateBeneficiary}
             onAddNotification={handleAddNotification}
             formatCurrency={formatCurrency}
             balance={balance}
-            onDeductBalance={handleDeductBalance}
           />
         );
       case 'transactions':
@@ -301,6 +331,7 @@ export default function App() {
             currency={currency}
             onChangeCurrency={setCurrency}
             onLogout={handleLogout}
+            onChangePassword={handleChangePassword}
             onAddNotification={handleAddNotification}
             formatCurrency={formatCurrency}
           />
@@ -310,220 +341,245 @@ export default function App() {
     }
   };
 
-  // Unread notifications indicator helper
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const unreadCount = notifications.filter((n) => !n.read).length;
+  const isAuthenticated = Boolean(clientToken);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#070b14] text-slate-900 dark:text-slate-100 transition-colors duration-500 font-sans antialiased selection:bg-blue-500/30">
-      
       {/* Background ambient radial gradients */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
         <div className="absolute -left-1/4 -top-1/4 w-1/2 h-1/2 bg-blue-600/5 dark:bg-blue-500/5 rounded-full blur-[120px]"></div>
         <div className="absolute -right-1/4 -bottom-1/4 w-1/2 h-1/2 bg-indigo-600/5 dark:bg-indigo-500/5 rounded-full blur-[120px]"></div>
       </div>
 
-      <AnimatePresence mode="wait">
-        {!isAuthenticated ? (
-          /* Lockscreen portal */
-          <motion.div
-            key="lockscreen"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex flex-col justify-between bg-slate-950 text-white p-6 md:p-8 overflow-y-auto"
-          >
-            {/* Header / Brand */}
-            <div className="flex justify-between items-center max-w-md mx-auto w-full pt-4">
-              <span className="font-mono text-sm tracking-widest font-extrabold text-blue-400">APEX BANQUE</span>
-              <span className="text-[10px] uppercase font-mono tracking-wider px-2 py-0.5 bg-blue-500/15 border border-blue-500/30 rounded-full text-blue-300">
-                Premium secure client
-              </span>
-            </div>
-
-            {/* Middle lock block */}
-            <div className="max-w-xs mx-auto w-full text-center space-y-6 my-auto">
-              <div className="relative inline-block">
-                <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full blur opacity-45 animate-pulse"></div>
-                <div className="relative p-5 bg-slate-900 border border-slate-800 rounded-full text-blue-400">
-                  <Lock className="w-8 h-8" />
-                </div>
-              </div>
-
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight">Espace Sécurisé</h1>
-                <p className="text-xs text-slate-400 mt-1.5">
-                  Saisissez votre code PIN client pour accéder à l'administration de votre compte Gérad Lopez.
-                </p>
-              </div>
-
-              {/* Enter PIN dots indicator */}
-              <div className="flex justify-center gap-4 py-3">
-                {[0, 1, 2, 3].map((dot) => (
-                  <div
-                    key={dot}
-                    className={`w-3.5 h-3.5 rounded-full border-2 border-blue-500/60 transition-all ${
-                      pinCode.length > dot 
-                        ? 'bg-blue-500 shadow-[0_0_10px_#3b82f6]' 
-                        : 'bg-transparent'
-                    }`}
-                  />
-                ))}
-              </div>
-
-              {authError && (
-                <motion.p 
-                  initial={{ opacity: 0, y: -5 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="text-xs font-semibold text-red-400 font-mono"
-                >
-                  {authError}
-                </motion.p>
-              )}
-
-              {/* Keypad Panel */}
-              <div className="grid grid-cols-3 gap-3.5 max-w-[260px] mx-auto pt-2">
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((num) => (
-                  <motion.button
-                    key={num}
-                    id={`keypad-${num}-btn`}
-                    whileTap={{ scale: 0.9 }}
-                    onClick={() => handlePinInput(num)}
-                    className="w-14 h-14 rounded-full bg-slate-900/60 hover:bg-slate-900 border border-slate-800/80 hover:border-slate-700 font-bold text-lg flex items-center justify-center transition-all shadow-inner font-mono"
-                  >
-                    {num}
-                  </motion.button>
-                ))}
-                
-                {/* Backspace */}
-                <motion.button
-                  id="keypad-backspace-btn"
-                  whileTap={{ scale: 0.9 }}
-                  onClick={handleBackspace}
-                  className="w-14 h-14 rounded-full bg-slate-950 border border-transparent font-bold text-sm flex items-center justify-center text-slate-400 hover:text-white transition-all font-mono"
-                >
-                  Retour
-                </motion.button>
-
-                {/* Zero */}
-                <motion.button
-                  id="keypad-0-btn"
-                  whileTap={{ scale: 0.9 }}
-                  onClick={() => handlePinInput('0')}
-                  className="w-14 h-14 rounded-full bg-slate-900/60 hover:bg-slate-900 border border-slate-800/80 hover:border-slate-700 font-bold text-lg flex items-center justify-center transition-all shadow-inner font-mono"
-                >
-                  0
-                </motion.button>
-
-                {/* Biometrics biometric simulation trigger */}
-                <motion.button
-                  id="keypad-biometrics-btn"
-                  whileTap={{ scale: 0.9 }}
-                  onClick={handleBiometricLogin}
-                  className="w-14 h-14 rounded-full bg-blue-950/40 border border-blue-900/40 text-blue-400 hover:bg-blue-950 hover:text-blue-300 flex items-center justify-center transition-all shadow-md shadow-blue-500/5"
-                >
-                  <Fingerprint className="w-6 h-6" />
-                </motion.button>
-              </div>
-            </div>
-
-            {/* Lockscreen footer */}
-            <div className="max-w-md mx-auto w-full text-center text-[10px] text-slate-500 font-mono pb-4">
-              {isBiometricsScanning ? (
-                <div className="flex items-center justify-center gap-2 text-blue-400 font-semibold animate-pulse">
-                  <Fingerprint className="w-4 h-4 animate-bounce" /> Scan biométrique Face ID en cours...
-                </div>
-              ) : (
-                "SÉCURISÉ PAR CHIFFREMENT DE BOUT EN BOUT AES-256. PIN DE DÉMO: 1234"
-              )}
-            </div>
-          </motion.div>
-        ) : (
-          /* Real logged in dashboard */
-          <motion.div
-            key="dashboard"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="relative z-10 w-full max-w-5xl mx-auto px-4 md:px-6 pt-6 min-h-screen"
-          >
-            {/* Top Micro-Bar for Notifications Count alert */}
-            <div className="flex justify-between items-center py-2.5 mb-4 border-b border-slate-100 dark:border-slate-800/60">
-              <span className="font-mono text-xs font-bold tracking-widest text-slate-400">
-                👑 APEX BANKING GROUP
-              </span>
-
-              <div className="flex items-center gap-4">
+      {showAdminPanel ? (
+        <div className="relative z-20 w-full max-w-6xl mx-auto px-4 md:px-6 pt-6 min-h-screen">
+          <AdminDashboardView
+            adminToken={adminToken}
+            onAdminAuthenticated={(token) => setAdminToken(token)}
+            onAdminLogout={() => setAdminToken(null)}
+            onDataMutated={refreshClientState}
+            onClose={() => setShowAdminPanel(false)}
+            formatCurrency={formatCurrency}
+          />
+        </div>
+      ) : (
+        <AnimatePresence mode="wait">
+          {!isAuthenticated ? (
+            /* Lockscreen portal */
+            <motion.div
+              key="lockscreen"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 flex flex-col justify-between bg-slate-950 text-white p-6 md:p-8 overflow-y-auto"
+            >
+              {/* Header / Brand */}
+              <div className="flex justify-between items-center max-w-md mx-auto w-full pt-4">
+                <span className="font-mono text-sm tracking-widest font-extrabold text-blue-400">APEX BANQUE</span>
                 <button
-                  id="nav-to-notifs-btn"
-                  onClick={() => setActiveTab('profil')}
-                  className="relative p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-blue-500 transition-all flex items-center"
+                  id="lockscreen-admin-btn"
+                  type="button"
+                  onClick={() => setShowAdminPanel(true)}
+                  className="text-[10px] uppercase font-mono tracking-wider px-2.5 py-1 bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 rounded-full text-blue-300 inline-flex items-center gap-1 transition"
                 >
-                  <Bell className="w-4 h-4" />
-                  {unreadCount > 0 && (
-                    <span className="absolute -top-1 -right-1 w-4.5 h-4.5 bg-red-600 text-white font-bold font-mono text-[9px] rounded-full flex items-center justify-center border border-white dark:border-slate-950">
-                      {unreadCount}
-                    </span>
-                  )}
+                  <ShieldCheck className="w-3 h-3" />
+                  Administration
                 </button>
               </div>
-            </div>
 
-            {/* Multi-Screen Tab Content with staggered enter effect */}
-            <motion.main
-              key={activeTab}
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, ease: 'easeOut' }}
-            >
-              {renderTabContent()}
-            </motion.main>
+              {/* Middle lock block */}
+              <div className="max-w-xs mx-auto w-full text-center space-y-6 my-auto">
+                <div className="relative inline-block">
+                  <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full blur opacity-45 animate-pulse"></div>
+                  <div className="relative p-5 bg-slate-900 border border-slate-800 rounded-full text-blue-400">
+                    <Lock className="w-8 h-8" />
+                  </div>
+                </div>
 
-            {/* Bottom floating premium blur navbar */}
-            <div className="fixed bottom-5 left-0 right-0 z-40 px-4 max-w-md mx-auto pointer-events-none">
-              <nav className="pointer-events-auto h-16 rounded-2xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/60 dark:border-slate-800/60 shadow-xl dark:shadow-black/50 px-3 flex items-center justify-between">
-                {[
-                  { id: 'accueil', icon: <Home className="w-5 h-5" />, label: 'Accueil' },
-                  { id: 'virements', icon: <Send className="w-5 h-5" />, label: 'Virements' },
-                  { id: 'transactions', icon: <ReceiptText className="w-5 h-5" />, label: 'Transactions' },
-                  { id: 'cartes', icon: <CreditCard className="w-5 h-5" />, label: 'Cartes' },
-                  { id: 'profil', icon: <User className="w-5 h-5" />, label: 'Profil' }
-                ].map((tab) => {
-                  const isActive = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      id={`nav-${tab.id}-btn`}
-                      onClick={() => {
-                        setActiveTab(tab.id);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="flex flex-col items-center justify-center flex-1 py-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-all relative group"
+                <div>
+                  <h1 className="text-2xl font-bold tracking-tight">Espace Sécurisé</h1>
+                  <p className="text-xs text-slate-400 mt-1.5">
+                    Saisissez votre code PIN client pour accéder à la gestion de votre compte Gérard Lopez.
+                  </p>
+                </div>
+
+                {/* Enter PIN dots indicator */}
+                <div className="flex justify-center gap-4 py-3">
+                  {[0, 1, 2, 3].map((dot) => (
+                    <div
+                      key={dot}
+                      className={`w-3.5 h-3.5 rounded-full border-2 border-blue-500/60 transition-all ${
+                        pinCode.length > dot
+                          ? 'bg-blue-500 shadow-[0_0_10px_#3b82f6]'
+                          : 'bg-transparent'
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                {authError && (
+                  <motion.p
+                    initial={{ opacity: 0, y: -5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="text-xs font-semibold text-red-400 font-mono"
+                  >
+                    {authError}
+                  </motion.p>
+                )}
+
+                {/* Keypad Panel */}
+                <div className="grid grid-cols-3 gap-3.5 max-w-[260px] mx-auto pt-2">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((num) => (
+                    <motion.button
+                      key={num}
+                      id={`keypad-${num}-btn`}
+                      whileTap={{ scale: 0.9 }}
+                      disabled={isLoggingIn}
+                      onClick={() => handlePinInput(num)}
+                      className="w-14 h-14 rounded-full bg-slate-900/60 hover:bg-slate-900 border border-slate-800/80 hover:border-slate-700 font-bold text-lg flex items-center justify-center transition-all shadow-inner font-mono"
                     >
-                      {/* Active item visual backing pill */}
-                      {isActive && (
-                        <motion.div
-                          layoutId="nav-pill"
-                          className="absolute inset-0 bg-blue-500/10 dark:bg-blue-500/15 rounded-xl -z-10 mx-1.5"
-                          transition={{ type: 'spring', stiffness: 350, damping: 28 }}
-                        />
-                      )}
-                      
-                      <div className={`transition-transform duration-300 ${isActive ? 'text-blue-600 dark:text-blue-400 scale-110' : 'group-hover:scale-105'}`}>
-                        {tab.icon}
-                      </div>
-                      <span className={`text-[9px] mt-1 font-semibold ${isActive ? 'text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
-                        {tab.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </nav>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                      {num}
+                    </motion.button>
+                  ))}
 
-      {/* Detail transactions pop-up modal shared globally (handled inside Transaction Details on TransactionsView or can be shown inside any screen if needed) */}
+                  <motion.button
+                    id="keypad-backspace-btn"
+                    whileTap={{ scale: 0.9 }}
+                    onClick={handleBackspace}
+                    className="w-14 h-14 rounded-full bg-slate-950 border border-transparent font-bold text-sm flex items-center justify-center text-slate-400 hover:text-white transition-all font-mono"
+                  >
+                    Retour
+                  </motion.button>
+
+                  <motion.button
+                    id="keypad-0-btn"
+                    whileTap={{ scale: 0.9 }}
+                    disabled={isLoggingIn}
+                    onClick={() => handlePinInput('0')}
+                    className="w-14 h-14 rounded-full bg-slate-900/60 hover:bg-slate-900 border border-slate-800/80 hover:border-slate-700 font-bold text-lg flex items-center justify-center transition-all shadow-inner font-mono"
+                  >
+                    0
+                  </motion.button>
+
+                  <motion.button
+                    id="keypad-biometrics-btn"
+                    whileTap={{ scale: 0.9 }}
+                    onClick={handleBiometricLogin}
+                    className="w-14 h-14 rounded-full bg-blue-950/40 border border-blue-900/40 text-blue-400 hover:bg-blue-950 hover:text-blue-300 flex items-center justify-center transition-all shadow-md shadow-blue-500/5"
+                  >
+                    <Fingerprint className="w-6 h-6" />
+                  </motion.button>
+                </div>
+              </div>
+
+              {/* Lockscreen footer */}
+              <div className="max-w-md mx-auto w-full text-center text-[10px] text-slate-500 font-mono pb-4">
+                {isBiometricsScanning ? (
+                  <div className="flex items-center justify-center gap-2 text-blue-400 font-semibold animate-pulse">
+                    <Fingerprint className="w-4 h-4 animate-bounce" /> Scan biométrique Face ID en cours...
+                  </div>
+                ) : (
+                  'AUTHENTIFICATION SERVEUR SÉCURISÉE · PIN DE DÉMO: 1234'
+                )}
+              </div>
+            </motion.div>
+          ) : (
+            /* Real logged in dashboard */
+            <motion.div
+              key="dashboard"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="relative z-10 w-full max-w-5xl mx-auto px-4 md:px-6 pt-6 min-h-screen"
+            >
+              {/* Top Micro-Bar */}
+              <div className="flex justify-between items-center py-2.5 mb-4 border-b border-slate-100 dark:border-slate-800/60">
+                <span className="font-mono text-xs font-bold tracking-widest text-slate-400">
+                  👑 APEX BANKING GROUP
+                </span>
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    id="nav-to-admin-btn"
+                    onClick={() => setShowAdminPanel(true)}
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-all inline-flex items-center gap-1.5 text-xs font-semibold"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-blue-500" />
+                    <span className="hidden sm:inline">Administration</span>
+                  </button>
+
+                  <button
+                    id="nav-to-notifs-btn"
+                    onClick={() => setActiveTab('profil')}
+                    className="relative p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-blue-500 transition-all flex items-center"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadCount > 0 && (
+                      <span className="absolute -top-1 -right-1 w-4.5 h-4.5 bg-red-600 text-white font-bold font-mono text-[9px] rounded-full flex items-center justify-center border border-white dark:border-slate-950">
+                        {unreadCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Multi-Screen Tab Content */}
+              <motion.main
+                key={activeTab}
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, ease: 'easeOut' }}
+              >
+                {renderTabContent()}
+              </motion.main>
+
+              {/* Bottom floating premium blur navbar */}
+              <div className="fixed bottom-5 left-0 right-0 z-40 px-4 max-w-md mx-auto pointer-events-none">
+                <nav className="pointer-events-auto h-16 rounded-2xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/60 dark:border-slate-800/60 shadow-xl dark:shadow-black/50 px-3 flex items-center justify-between">
+                  {[
+                    { id: 'accueil', icon: <Home className="w-5 h-5" />, label: 'Accueil' },
+                    { id: 'virements', icon: <Send className="w-5 h-5" />, label: 'Virements' },
+                    { id: 'transactions', icon: <ReceiptText className="w-5 h-5" />, label: 'Transactions' },
+                    { id: 'cartes', icon: <CreditCard className="w-5 h-5" />, label: 'Cartes' },
+                    { id: 'profil', icon: <User className="w-5 h-5" />, label: 'Profil' }
+                  ].map((tab) => {
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        id={`nav-${tab.id}-btn`}
+                        onClick={() => {
+                          setActiveTab(tab.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="flex flex-col items-center justify-center flex-1 py-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-all relative group"
+                      >
+                        {isActive && (
+                          <motion.div
+                            layoutId="nav-pill"
+                            className="absolute inset-0 bg-blue-500/10 dark:bg-blue-500/15 rounded-xl -z-10 mx-1.5"
+                            transition={{ type: 'spring', stiffness: 350, damping: 28 }}
+                          />
+                        )}
+
+                        <div className={`transition-transform duration-300 ${isActive ? 'text-blue-600 dark:text-blue-400 scale-110' : 'group-hover:scale-105'}`}>
+                          {tab.icon}
+                        </div>
+                        <span className={`text-[9px] mt-1 font-semibold ${isActive ? 'text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
+                          {tab.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
+
+      {/* Detail transactions pop-up modal shared globally */}
       <AnimatePresence>
         {selectedTx && activeTab !== 'transactions' && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -540,7 +596,6 @@ export default function App() {
               exit={{ opacity: 0, scale: 0.95, y: 30 }}
               className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800 z-10"
             >
-              {/* Receipt Visual Header */}
               <div className="bg-gradient-to-br from-slate-900 via-[#0d1527] to-slate-900 p-6 text-white text-center relative">
                 <button
                   id="close-shared-tx-details-btn"
@@ -555,14 +610,33 @@ export default function App() {
                   {selectedTx.amount > 0 ? '+' : ''}
                   {formatCurrency(selectedTx.amount)}
                 </p>
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 mt-3 font-mono">
-                  Paiement validé
+                <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border mt-3 font-mono ${
+                  selectedTx.status === 'suspendu'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    : selectedTx.status === 'bloqué' || selectedTx.status === 'échoué'
+                      ? 'bg-red-500/20 text-red-300 border-red-500/30'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                }`}>
+                  {selectedTx.status === 'validé' ? 'Paiement validé' : selectedTx.status}
                 </div>
               </div>
 
-              {/* Receipt details */}
-              <div className="p-6 space-y-4 text-slate-800 dark:text-slate-100">
+              <div className="p-6 space-y-4 text-slate-800 dark:text-slate-100 max-h-[60vh] overflow-y-auto">
                 <div className="grid grid-cols-2 gap-y-4 gap-x-2 text-xs">
+                  {selectedTx.senderName && (
+                    <div>
+                      <span className="text-slate-400 block mb-0.5">Expéditeur</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{selectedTx.senderName}</span>
+                    </div>
+                  )}
+
+                  {selectedTx.beneficiaryName && (
+                    <div>
+                      <span className="text-slate-400 block mb-0.5">Bénéficiaire</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{selectedTx.beneficiaryName}</span>
+                    </div>
+                  )}
+
                   <div>
                     <span className="text-slate-400 block mb-0.5">Catégorie</span>
                     <span className="font-bold text-slate-800 dark:text-slate-200">{selectedTx.category}</span>
@@ -582,6 +656,34 @@ export default function App() {
                     <span className="text-slate-400 block mb-0.5">Référence</span>
                     <span className="font-bold font-mono text-slate-800 dark:text-slate-200">{selectedTx.reference}</span>
                   </div>
+
+                  <div>
+                    <span className="text-slate-400 block mb-0.5">Devise & Frais</span>
+                    <span className="font-bold font-mono text-slate-800 dark:text-slate-200">
+                      {selectedTx.currency || 'EUR'} · {selectedTx.feeAmount ? formatCurrency(selectedTx.feeAmount) : '0,00 €'}
+                    </span>
+                  </div>
+
+                  {selectedTx.recipientIban && (
+                    <div className="col-span-2">
+                      <span className="text-slate-400 block mb-0.5">IBAN</span>
+                      <span className="font-bold font-mono text-slate-800 dark:text-slate-200 break-all">{selectedTx.recipientIban}</span>
+                    </div>
+                  )}
+
+                  {selectedTx.recipientEmail && (
+                    <div className="col-span-2">
+                      <span className="text-slate-400 block mb-0.5">E-mail destinataire</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200 break-all">{selectedTx.recipientEmail}</span>
+                    </div>
+                  )}
+
+                  {selectedTx.suspensionReason && (
+                    <div className="col-span-2 bg-amber-50 dark:bg-amber-950/30 p-3 rounded-xl border border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-300">
+                      <span className="text-[10px] font-mono block mb-1 font-bold uppercase">Motif réel enregistré</span>
+                      {selectedTx.suspensionReason}
+                    </div>
+                  )}
 
                   {selectedTx.notes && (
                     <div className="col-span-2 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-100 dark:border-slate-800 text-slate-600 dark:text-slate-400 italic">

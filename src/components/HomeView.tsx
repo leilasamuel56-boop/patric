@@ -11,6 +11,11 @@ import {
   Plane, Smartphone, Music, ShieldCheck, Car, HelpCircle, 
   MapPin, Clipboard, Download, Printer, Check, X, Camera 
 } from 'lucide-react';
+import {
+  EUROPEAN_IBAN_COUNTRIES,
+  getIbanCountryByCode,
+  validateEuropeanIban
+} from '../data/europeanIbanCountries';
 import { Transaction, Beneficiary, Card } from '../types';
 
 interface HomeViewProps {
@@ -19,10 +24,11 @@ interface HomeViewProps {
   onOpenTransactionDetails: (tx: Transaction) => void;
   cards: Card[];
   beneficiaries: Beneficiary[];
-  onAddBeneficiary: (ben: Omit<Beneficiary, 'id'>) => void;
+  onAddBeneficiary: (ben: Omit<Beneficiary, 'id'>) => Promise<void>;
   onAddNotification: (title: string, message: string, type: 'salary' | 'payment' | 'security' | 'transfer' | 'beneficiary') => void;
   formatCurrency: (value: number) => string;
   balance: number;
+  reservedBalance?: number;
 }
 
 export default function HomeView({
@@ -34,10 +40,11 @@ export default function HomeView({
   onAddBeneficiary,
   onAddNotification,
   formatCurrency,
-  balance
+  balance,
+  reservedBalance = 0
 }: HomeViewProps) {
   const [showCardDetails, setShowCardDetails] = useState(false);
-  const [animatedBalance, setAnimatedBalance] = useState(0);
+  const [animatedBalance, setAnimatedBalance] = useState(balance);
   const [showQRScanner, setShowQRScanner] = useState(false);
   const [showReceiveModal, setShowReceiveModal] = useState(false);
   const [showRIBModal, setShowRIBModal] = useState(false);
@@ -60,26 +67,9 @@ export default function HomeView({
   });
   const [benError, setBenError] = useState('');
 
-  // Count animations
+  // Sync balance immediately whenever real backend ledger balance updates
   useEffect(() => {
-    let start = 0;
-    const end = balance;
-    if (start === end) return;
-    
-    const duration = 1200; // ms
-    const increment = end / (duration / 16);
-    
-    const timer = setInterval(() => {
-      start += increment;
-      if (start >= end) {
-        setAnimatedBalance(end);
-        clearInterval(timer);
-      } else {
-        setAnimatedBalance(Math.floor(start));
-      }
-    }, 16);
-    
-    return () => clearInterval(timer);
+    setAnimatedBalance(balance);
   }, [balance]);
 
   // Copy helper
@@ -143,35 +133,44 @@ export default function HomeView({
   };
 
   // Handle Add Beneficiary Submission
-  const handleAddBenSubmit = (e: React.FormEvent) => {
+  const handleAddBenSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newBen.name || !newBen.iban || !newBen.bank) {
+    if (!newBen.name.trim() || !newBen.iban.trim() || !newBen.bank.trim()) {
       setBenError('Veuillez remplir les champs obligatoires (Nom, IBAN, Banque).');
       return;
     }
-    if (!newBen.iban.replace(/\s/g, '').startsWith('FR')) {
-      setBenError('L\'IBAN doit commencer par FR.');
+    const prefix = newBen.iban.replace(/\s+/g, '').slice(0, 2).toUpperCase();
+    const matchedCountry = EUROPEAN_IBAN_COUNTRIES.find((c) => c.ibanCode === prefix);
+    if (!matchedCountry) {
+      setBenError(`Préfixe IBAN "${prefix}" non pris en charge parmi les pays européens.`);
+      return;
+    }
+    const ibanCheck = validateEuropeanIban(newBen.iban, matchedCountry.ibanCode);
+    if (!ibanCheck.isValid) {
+      setBenError(ibanCheck.error || 'IBAN européen invalide.');
       return;
     }
 
-    onAddBeneficiary({
-      name: newBen.name,
-      iban: newBen.iban.toUpperCase(),
-      bank: newBen.bank,
-      email: newBen.email || undefined,
-      phone: newBen.phone || undefined
-    });
+    try {
+      await onAddBeneficiary({
+        name: newBen.name.trim(),
+        countryCode: matchedCountry.ibanCode,
+        countryName: matchedCountry.name,
+        countryFlag: matchedCountry.flag,
+        ibanCountryCode: matchedCountry.ibanCode,
+        iban: ibanCheck.formattedIban,
+        bank: newBen.bank.trim(),
+        email: newBen.email.trim() || undefined,
+        phone: newBen.phone.trim() || undefined
+      });
 
-    onAddNotification(
-      'Nouveau bénéficiaire',
-      `${newBen.name} (${newBen.bank}) a été ajouté à vos bénéficiaires.`,
-      'beneficiary'
-    );
-
-    // Reset state
-    setNewBen({ name: '', iban: '', bank: '', email: '', phone: '' });
-    setBenError('');
-    setShowAddBenModal(false);
+      // Reset state
+      setNewBen({ name: '', iban: '', bank: '', email: '', phone: '' });
+      setBenError('');
+      setShowAddBenModal(false);
+    } catch (err) {
+      setBenError(err instanceof Error ? err.message : 'Erreur lors de l\'enregistrement.');
+    }
   };
 
   // Format date helper
@@ -244,6 +243,11 @@ export default function HomeView({
               <h2 className="text-4xl md:text-5xl font-sans font-bold tracking-tight mt-1 text-white">
                 {formatCurrency(animatedBalance)}
               </h2>
+              {reservedBalance > 0 && (
+                <p className="text-xs font-mono text-amber-300 mt-1.5">
+                  Fonds réservés / en attente : {formatCurrency(reservedBalance)}
+                </p>
+              )}
             </div>
             <button 
               id="toggle-details-btn"
@@ -428,9 +432,15 @@ export default function HomeView({
 
               <div className="text-right">
                 <p className={`text-base font-bold font-mono ${tx.amount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
-                  {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' })}
+                  {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString('fr-FR', { style: 'currency', currency: tx.currency || 'EUR' })}
                 </p>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 mt-1 border border-slate-200/40 dark:border-slate-700/50">
+                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold mt-1 border ${
+                  tx.status === 'suspendu'
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300 border-amber-200 dark:border-amber-800/50'
+                    : tx.status === 'bloqué' || tx.status === 'échoué'
+                      ? 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300 border-red-200 dark:border-red-800/50'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200/40 dark:border-slate-700/50'
+                }`}>
                   {tx.status === 'validé' ? 'Paiement validé' : tx.status}
                 </span>
               </div>

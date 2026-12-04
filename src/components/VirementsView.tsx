@@ -24,16 +24,33 @@ import EuropeanPhoneListInput, {
   validatePhoneEntries
 } from './EuropeanPhoneListInput';
 
+export interface ExecuteTransferSubmission {
+  beneficiaryId?: string;
+  beneficiaryName: string;
+  iban: string;
+  countryCode?: string;
+  bankName?: string;
+  recipientEmail?: string;
+  amount: number;
+  reason: string;
+  executionDate: string;
+  idempotencyKey: string;
+  holdForComplianceReview?: boolean;
+  suspensionReason?: string;
+}
+
 interface VirementsViewProps {
   beneficiaries: Beneficiary[];
   transfers: Transfer[];
-  onAddTransfer: (transfer: Omit<Transfer, 'id'>) => void;
-  onAddBeneficiary: (ben: Omit<Beneficiary, 'id'>) => void;
-  onUpdateBeneficiary: (ben: Beneficiary) => void;
+  onExecuteTransfer: (payload: ExecuteTransferSubmission) => Promise<{
+    transaction: import('../types').Transaction;
+    transfer: Transfer;
+  }>;
+  onAddBeneficiary: (ben: Omit<Beneficiary, 'id'>) => Promise<void>;
+  onUpdateBeneficiary: (ben: Beneficiary) => Promise<void>;
   onAddNotification: (title: string, message: string, type: 'salary' | 'payment' | 'security' | 'transfer' | 'beneficiary') => void;
   formatCurrency: (value: number) => string;
   balance: number;
-  onDeductBalance: (amount: number) => void;
 }
 
 type VirementStep = 'select_beneficiary' | 'enter_details' | 'confirm_biometrics' | 'success';
@@ -41,14 +58,14 @@ type VirementStep = 'select_beneficiary' | 'enter_details' | 'confirm_biometrics
 export default function VirementsView({
   beneficiaries,
   transfers,
-  onAddTransfer,
+  onExecuteTransfer,
   onAddBeneficiary,
   onUpdateBeneficiary,
   onAddNotification,
   formatCurrency,
-  balance,
-  onDeductBalance
+  balance
 }: VirementsViewProps) {
+  const todayIso = new Date().toISOString().slice(0, 10);
   const [activeFormTab, setActiveFormTab] = useState<'make_transfer' | 'add_beneficiary'>('make_transfer');
   
   // Virement Flow States
@@ -58,12 +75,19 @@ export default function VirementsView({
   // Form fields
   const [transferAmount, setTransferAmount] = useState<string>('');
   const [transferReason, setTransferReason] = useState<string>('');
-  const [transferDate, setTransferDate] = useState<string>('2026-07-11');
+  const [transferDate, setTransferDate] = useState<string>(todayIso);
+  const [transferRecipientEmail, setTransferRecipientEmail] = useState<string>('');
+  const [holdForComplianceReview, setHoldForComplianceReview] = useState<boolean>(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => `vir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const [isSubmittingTransfer, setIsSubmittingTransfer] = useState<boolean>(false);
+  const [completedTransfer, setCompletedTransfer] = useState<Transfer | null>(null);
   const [formError, setFormError] = useState<string>('');
   
   // Custom manual beneficiary selection
+  const [manualCountryCode, setManualCountryCode] = useState('FR');
   const [manualIban, setManualIban] = useState('');
   const [manualName, setManualName] = useState('');
+  const [manualEmail, setManualEmail] = useState('');
 
   // Add Beneficiary States
   const [newBen, setNewBen] = useState({
@@ -79,6 +103,7 @@ export default function VirementsView({
   const [addBenPhoneSubmitAttempted, setAddBenPhoneSubmitAttempted] = useState(false);
   const [addBenError, setAddBenError] = useState('');
   const [addBenSuccess, setAddBenSuccess] = useState(false);
+  const [isSavingBen, setIsSavingBen] = useState(false);
 
   // Consult / Edit Beneficiary Modal States
   const [viewingBen, setViewingBen] = useState<Beneficiary | null>(null);
@@ -99,30 +124,42 @@ export default function VirementsView({
   // Handle transfer step progress
   const handleSelectBeneficiary = (ben: Beneficiary) => {
     setSelectedBen(ben);
+    setTransferRecipientEmail(ben.email || '');
+    setIdempotencyKey(`vir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     setFormError('');
     setCurrentStep('enter_details');
   };
 
   const handleManualBeneficiaryNext = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualName || !manualIban) {
+    if (!manualName.trim() || !manualIban.trim()) {
       setFormError('Veuillez remplir le nom et l\'IBAN.');
       return;
     }
-    if (!manualIban.toUpperCase().replace(/\s/g, '').startsWith('FR')) {
-      setFormError('L\'IBAN doit commencer par FR.');
+
+    const destCountry = getIbanCountryByCode(manualCountryCode);
+    const ibanValidation = validateEuropeanIban(manualIban, destCountry.ibanCode);
+    if (!ibanValidation.isValid) {
+      setFormError(ibanValidation.error || 'IBAN européen invalide.');
       return;
     }
 
     // Create a temporary beneficiary object
     const tempBen: Beneficiary = {
       id: 'temp-manual',
-      name: manualName,
-      iban: manualIban.toUpperCase(),
-      bank: 'Banque externe'
+      name: manualName.trim(),
+      countryCode: destCountry.ibanCode,
+      countryName: destCountry.name,
+      countryFlag: destCountry.flag,
+      ibanCountryCode: destCountry.ibanCode,
+      iban: ibanValidation.formattedIban,
+      bank: 'Banque européenne',
+      email: manualEmail.trim() || undefined
     };
 
     setSelectedBen(tempBen);
+    setTransferRecipientEmail(manualEmail.trim());
+    setIdempotencyKey(`vir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     setFormError('');
     setCurrentStep('enter_details');
   };
@@ -139,8 +176,12 @@ export default function VirementsView({
       setFormError(`Solde insuffisant. Votre solde disponible est de ${formatCurrency(balance)}.`);
       return;
     }
-    if (!transferReason) {
+    if (!transferReason.trim()) {
       setFormError('Veuillez spécifier le motif du virement.');
+      return;
+    }
+    if (transferRecipientEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(transferRecipientEmail.trim())) {
+      setFormError('L\'adresse e-mail du destinataire est invalide.');
       return;
     }
 
@@ -148,32 +189,40 @@ export default function VirementsView({
     setCurrentStep('confirm_biometrics');
   };
 
-  // Process and finalize the transfer
-  const handleConfirmBiometrics = () => {
-    if (!selectedBen) return;
+  // Process and finalize the transfer via backend database ledger
+  const handleConfirmBiometrics = async () => {
+    if (!selectedBen || isSubmittingTransfer) return;
     const amountNum = parseFloat(transferAmount);
+    setIsSubmittingTransfer(true);
+    setFormError('');
 
-    // 1. Deduct balance
-    onDeductBalance(amountNum);
-
-    // 2. Add transfer object
-    onAddTransfer({
-      beneficiaryName: selectedBen.name,
-      iban: selectedBen.iban,
-      amount: amountNum,
-      reason: transferReason,
-      date: transferDate,
-      status: transferDate === '2026-07-11' ? 'Envoyé' : 'Programmé'
-    });
-
-    // 3. Trigger Notification
-    onAddNotification(
-      'Virement exécuté',
-      `Votre virement de ${formatCurrency(amountNum)} vers ${selectedBen.name} a été envoyé avec succès.`,
-      'transfer'
-    );
-
-    setCurrentStep('success');
+    try {
+      const result = await onExecuteTransfer({
+        beneficiaryId: selectedBen.id === 'temp-manual' ? undefined : selectedBen.id,
+        beneficiaryName: selectedBen.name,
+        iban: selectedBen.iban,
+        countryCode: selectedBen.ibanCountryCode || selectedBen.countryCode,
+        bankName: selectedBen.bank,
+        recipientEmail: transferRecipientEmail.trim() || undefined,
+        amount: amountNum,
+        reason: transferReason.trim(),
+        executionDate: transferDate,
+        idempotencyKey,
+        holdForComplianceReview,
+        suspensionReason: holdForComplianceReview
+          ? 'Contrôle de sécurité réglementaire déclenché lors de l\'émission du transfert (examen 24 à 72h).'
+          : undefined
+      });
+      setCompletedTransfer(result.transfer);
+      setCurrentStep('success');
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Erreur lors de l\'enregistrement du virement.'
+      );
+      setCurrentStep('enter_details');
+    } finally {
+      setIsSubmittingTransfer(false);
+    }
   };
 
   // Reset transfer form
@@ -181,15 +230,21 @@ export default function VirementsView({
     setSelectedBen(null);
     setTransferAmount('');
     setTransferReason('');
-    setTransferDate('2026-07-11');
+    setTransferDate(todayIso);
+    setTransferRecipientEmail('');
+    setHoldForComplianceReview(false);
+    setCompletedTransfer(null);
+    setManualCountryCode('FR');
     setManualIban('');
     setManualName('');
+    setManualEmail('');
     setFormError('');
+    setIdempotencyKey(`vir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     setCurrentStep('select_beneficiary');
   };
 
   // Add Beneficiary Form Submission
-  const handleAddBenSubmit = (e: React.FormEvent) => {
+  const handleAddBenSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddBenSubmitAttempted(true);
 
@@ -213,33 +268,34 @@ export default function VirementsView({
       return;
     }
 
-    onAddBeneficiary({
-      name: newBen.name.trim(),
-      countryCode: destCountry.ibanCode,
-      countryName: destCountry.name,
-      countryFlag: destCountry.flag,
-      ibanCountryCode: destCountry.ibanCode,
-      iban: ibanValidation.formattedIban,
-      bank: newBen.bank.trim(),
-      email: newBen.email.trim() || undefined,
-      phone: phoneValidation.validPhones[0]?.fullNumber || undefined,
-      phones: phoneValidation.validPhones
-    });
+    setIsSavingBen(true);
+    try {
+      await onAddBeneficiary({
+        name: newBen.name.trim(),
+        countryCode: destCountry.ibanCode,
+        countryName: destCountry.name,
+        countryFlag: destCountry.flag,
+        ibanCountryCode: destCountry.ibanCode,
+        iban: ibanValidation.formattedIban,
+        bank: newBen.bank.trim(),
+        email: newBen.email.trim() || undefined,
+        phone: phoneValidation.validPhones[0]?.fullNumber || undefined,
+        phones: phoneValidation.validPhones
+      });
 
-    onAddNotification(
-      'Bénéficiaire enregistré',
-      `Le bénéficiaire ${newBen.name.trim()} (${destCountry.flag} ${destCountry.name} · ${newBen.bank.trim()}) est désormais disponible pour vos virements.`,
-      'beneficiary'
-    );
-
-    setNewBen({ name: '', countryCode: 'FR', iban: '', bank: '', email: '' });
-    setAddBenIbanTouched(false);
-    setAddBenSubmitAttempted(false);
-    setNewBenPhones([createEmptyPhoneDraft('FR')]);
-    setAddBenPhoneSubmitAttempted(false);
-    setAddBenError('');
-    setAddBenSuccess(true);
-    setTimeout(() => setAddBenSuccess(false), 3000);
+      setNewBen({ name: '', countryCode: 'FR', iban: '', bank: '', email: '' });
+      setAddBenIbanTouched(false);
+      setAddBenSubmitAttempted(false);
+      setNewBenPhones([createEmptyPhoneDraft('FR')]);
+      setAddBenPhoneSubmitAttempted(false);
+      setAddBenError('');
+      setAddBenSuccess(true);
+      setTimeout(() => setAddBenSuccess(false), 3000);
+    } catch (err) {
+      setAddBenError(err instanceof Error ? err.message : 'Erreur lors de l\'enregistrement du bénéficiaire.');
+    } finally {
+      setIsSavingBen(false);
+    }
   };
 
   // Open Edit Beneficiary Modal
@@ -277,7 +333,7 @@ export default function VirementsView({
   };
 
   // Save Edited Beneficiary
-  const handleEditBenSubmit = (e: React.FormEvent) => {
+  const handleEditBenSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingBen) return;
     setEditBenSubmitAttempted(true);
@@ -311,33 +367,38 @@ export default function VirementsView({
       return;
     }
 
-    onUpdateBeneficiary({
-      ...editingBen,
-      name: editBenForm.name.trim(),
-      countryCode: destCountry.ibanCode,
-      countryName: destCountry.name,
-      countryFlag: destCountry.flag,
-      ibanCountryCode: destCountry.ibanCode,
-      iban: ibanValidation.isValid ? ibanValidation.formattedIban : formatIbanGrouped(editBenForm.iban),
-      bank: editBenForm.bank.trim(),
-      email: editBenForm.email.trim() || undefined,
-      phone: phoneValidation.validPhones[0]?.fullNumber || undefined,
-      phones: phoneValidation.validPhones
-    });
+    try {
+      await onUpdateBeneficiary({
+        ...editingBen,
+        name: editBenForm.name.trim(),
+        countryCode: destCountry.ibanCode,
+        countryName: destCountry.name,
+        countryFlag: destCountry.flag,
+        ibanCountryCode: destCountry.ibanCode,
+        iban: ibanValidation.isValid ? ibanValidation.formattedIban : formatIbanGrouped(editBenForm.iban),
+        bank: editBenForm.bank.trim(),
+        email: editBenForm.email.trim() || undefined,
+        phone: phoneValidation.validPhones[0]?.fullNumber || undefined,
+        phones: phoneValidation.validPhones
+      });
 
-    onAddNotification(
-      'Bénéficiaire modifié',
-      `Les informations de ${editBenForm.name.trim()} ont été mises à jour.`,
-      'beneficiary'
-    );
+      onAddNotification(
+        'Bénéficiaire modifié',
+        `Les informations de ${editBenForm.name.trim()} ont été mises à jour.`,
+        'beneficiary'
+      );
 
-    setEditingBen(null);
-    setEditBenError('');
+      setEditingBen(null);
+      setEditBenError('');
+    } catch (err) {
+      setEditBenError(err instanceof Error ? err.message : 'Erreur lors de la mise à jour.');
+    }
   };
 
-  const getTransferStatusColor = (status: 'Envoyé' | 'Reçu' | 'Programmé') => {
+  const getTransferStatusColor = (status: Transfer['status']) => {
     if (status === 'Reçu') return 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/40';
-    if (status === 'Programmé') return 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900/40';
+    if (status === 'Programmé' || status === 'Suspendu') return 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900/40';
+    if (status === 'Bloqué' || status === 'Échoué') return 'text-red-600 bg-red-50 dark:text-red-400 dark:bg-red-950/40 border border-red-100 dark:border-red-900/40';
     return 'text-blue-600 bg-blue-50 dark:text-blue-400 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900/40';
   };
 
@@ -446,9 +507,19 @@ export default function VirementsView({
                     </div>
                   )}
 
+                  <EuropeanCountrySelect
+                    id="manual-ben-country-select"
+                    value={manualCountryCode}
+                    onChange={(country) => {
+                      setManualCountryCode(country.ibanCode);
+                      setManualIban((prev) => (prev.replace(/\s+/g, '').length <= 2 ? country.ibanCode : prev));
+                      if (formError) setFormError('');
+                    }}
+                  />
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Nom complet</label>
+                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Nom complet *</label>
                       <input
                         id="manual-ben-name-input"
                         type="text"
@@ -459,16 +530,28 @@ export default function VirementsView({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">IBAN de destination</label>
+                      <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">IBAN de destination *</label>
                       <input
                         id="manual-ben-iban-input"
                         type="text"
-                        placeholder="Ex: FR76 3000..."
+                        placeholder={`Ex: ${getIbanCountryByCode(manualCountryCode).exampleIban}`}
                         value={manualIban}
-                        onChange={(e) => setManualIban(e.target.value)}
-                        className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:border-blue-500 text-sm font-mono"
+                        onChange={(e) => setManualIban(e.target.value.toUpperCase())}
+                        className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:border-blue-500 text-sm font-mono uppercase"
                       />
                     </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Adresse e-mail du destinataire</label>
+                    <input
+                      id="manual-ben-email-input"
+                      type="email"
+                      placeholder="Ex: destinataire@email.com"
+                      value={manualEmail}
+                      onChange={(e) => setManualEmail(e.target.value)}
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:border-blue-500 text-sm"
+                    />
                   </div>
 
                   <button
@@ -563,6 +646,23 @@ export default function VirementsView({
                   </div>
 
                   <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Adresse e-mail du destinataire (pour notifications)
+                    </label>
+                    <div className="relative">
+                      <Mail className="absolute left-3.5 top-3.5 w-5 h-5 text-blue-500" />
+                      <input
+                        id="transfer-recipient-email-input"
+                        type="email"
+                        placeholder="Ex: destinataire@email.com"
+                        value={transferRecipientEmail}
+                        onChange={(e) => setTransferRecipientEmail(e.target.value)}
+                        className="w-full pl-11 pr-4 py-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:border-blue-500 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
                     <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Date d'exécution *</label>
                     <div className="relative">
                       <Calendar className="absolute left-3.5 top-3.5 w-5 h-5 text-blue-500" />
@@ -576,6 +676,19 @@ export default function VirementsView({
                       />
                     </div>
                   </div>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800 cursor-pointer text-xs">
+                    <input
+                      id="transfer-compliance-hold-checkbox"
+                      type="checkbox"
+                      checked={holdForComplianceReview}
+                      onChange={(e) => setHoldForComplianceReview(e.target.checked)}
+                      className="mt-0.5 rounded accent-blue-600"
+                    />
+                    <span className="text-slate-600 dark:text-slate-300">
+                      Soumettre à un contrôle de conformité préalable (suspension temporaire 24–72h avec notification e-mail).
+                    </span>
+                  </label>
 
                   <button
                     id="transfer-details-submit-btn"
@@ -612,6 +725,10 @@ export default function VirementsView({
                     <span className="text-slate-800 dark:text-slate-200 font-bold">{selectedBen.name}</span>
                   </div>
                   <div className="flex justify-between text-slate-500">
+                    <span>E-mail:</span>
+                    <span className="text-slate-800 dark:text-slate-200 font-bold truncate max-w-[180px]">{transferRecipientEmail || 'Non renseigné'}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-500">
                     <span>IBAN:</span>
                     <span className="text-slate-800 dark:text-slate-200 font-bold truncate max-w-[180px]">{selectedBen.iban}</span>
                   </div>
@@ -628,6 +745,8 @@ export default function VirementsView({
                 <div className="flex gap-3">
                   <button
                     id="cancel-transfer-btn"
+                    type="button"
+                    disabled={isSubmittingTransfer}
                     onClick={handleResetTransferFlow}
                     className="flex-1 py-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 font-semibold rounded-2xl transition text-sm"
                   >
@@ -635,10 +754,12 @@ export default function VirementsView({
                   </button>
                   <button
                     id="confirm-transfer-submit-btn"
+                    type="button"
+                    disabled={isSubmittingTransfer}
                     onClick={handleConfirmBiometrics}
-                    className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-2xl transition text-sm flex items-center justify-center gap-2"
+                    className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold rounded-2xl transition text-sm flex items-center justify-center gap-2"
                   >
-                    ⚡ Valider le virement
+                    {isSubmittingTransfer ? 'Traitement en cours...' : '⚡ Valider le virement'}
                   </button>
                 </div>
               </motion.div>
@@ -651,19 +772,38 @@ export default function VirementsView({
                 animate={{ opacity: 1, scale: 1 }}
                 className="space-y-4 text-center py-6"
               >
-                <div className="mx-auto p-4 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-full w-20 h-20 flex items-center justify-center shadow-lg shadow-emerald-500/10">
-                  <CheckCircle2 className="w-12 h-12" />
+                <div className={`mx-auto p-4 rounded-full w-20 h-20 flex items-center justify-center shadow-lg ${
+                  completedTransfer?.status === 'Suspendu'
+                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 shadow-amber-500/10'
+                    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 shadow-emerald-500/10'
+                }`}>
+                  {completedTransfer?.status === 'Suspendu' ? (
+                    <AlertCircle className="w-12 h-12" />
+                  ) : (
+                    <CheckCircle2 className="w-12 h-12" />
+                  )}
                 </div>
 
                 <div>
-                  <h3 className="text-xl font-bold text-slate-900 dark:text-white">Virement envoyé avec succès !</h3>
+                  <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                    {completedTransfer?.status === 'Suspendu'
+                      ? 'Transfert enregistré — Contrôle en cours (24–72h)'
+                      : completedTransfer?.status === 'Programmé'
+                        ? 'Virement programmé avec succès !'
+                        : 'Virement enregistré et débité !'}
+                  </h3>
                   <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto">
-                    Le montant de <span className="font-bold text-slate-900 dark:text-white">{formatCurrency(parseFloat(transferAmount))}</span> a bien été transféré à {selectedBen.name}.
+                    Le montant de <span className="font-bold text-slate-900 dark:text-white">{formatCurrency(parseFloat(transferAmount))}</span> vers {selectedBen.name} a été inscrit au registre comptable.
                   </p>
+                  {completedTransfer?.suspensionReason && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 max-w-sm mx-auto">
+                      {completedTransfer.suspensionReason}
+                    </p>
+                  )}
                 </div>
 
                 <div className="inline-flex items-center gap-1.5 py-1 px-3 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 text-xs font-mono">
-                  REF: VIR-{Math.floor(Math.random() * 900000 + 100000)}
+                  REF: {completedTransfer?.reference || 'VIR'}
                 </div>
 
                 <button
@@ -862,7 +1002,9 @@ export default function VirementsView({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Adresse e-mail</label>
+                  <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Adresse e-mail du destinataire
+                  </label>
                   <input
                     id="tab-add-ben-email-input"
                     type="email"
@@ -888,9 +1030,10 @@ export default function VirementsView({
               <button
                 id="tab-add-ben-submit-btn"
                 type="submit"
-                className="w-full py-3 bg-blue-600 text-white rounded-2xl font-semibold hover:bg-blue-700 transition shadow-md shadow-blue-500/20"
+                disabled={isSavingBen}
+                className="w-full py-3 bg-blue-600 text-white rounded-2xl font-semibold hover:bg-blue-700 disabled:opacity-60 transition shadow-md shadow-blue-500/20"
               >
-                Enregistrer le bénéficiaire
+                {isSavingBen ? 'Enregistrement...' : 'Enregistrer le bénéficiaire'}
               </button>
             </form>
           </div>
@@ -1315,7 +1458,9 @@ export default function VirementsView({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">Adresse e-mail</label>
+                    <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Adresse e-mail du destinataire
+                    </label>
                     <input
                       id="edit-ben-email-input"
                       type="email"
