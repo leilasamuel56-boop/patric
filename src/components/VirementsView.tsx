@@ -804,23 +804,23 @@ export default function VirementsView({
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50 mb-2">
                       {isOfficialBankConfirmed
                         ? 'Confirmation prestataire bancaire'
-                        : 'Mode démonstration (hors connexion bancaire)'}
+                        : 'Traitement local — aucune connexion bancaire active'}
                     </span>
                     <h3 className="text-xl font-bold text-slate-900 dark:text-white">
                       {isOfficialBankConfirmed
                         ? 'Virement exécuté'
                         : isPendingOrHold
-                          ? 'Virement de démonstration en attente'
+                          ? 'Simulation de virement en attente'
                           : isFailed
-                            ? 'Virement de démonstration échoué'
+                            ? 'Simulation de virement échouée'
                             : isCancelled
-                              ? 'Virement de démonstration annulé'
-                              : 'Enregistrement local (démonstration)'}
+                              ? 'Simulation de virement annulée'
+                              : 'Simulation de virement exécutée'}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto">
                       {isOfficialBankConfirmed
                         ? 'Le prestataire bancaire a confirmé la réussite de ce transfert et son enregistrement dans votre historique.'
-                        : 'Aucune connexion bancaire officielle n\'est active : cette opération met uniquement à jour votre solde et votre historique de démonstration, sans transfert bancaire réel.'}
+                        : 'Traitement local — aucune connexion bancaire active. Le solde de démonstration et l\'historique ont été mis à jour sans transfert bancaire réel.'}
                     </p>
                     {completedTransfer?.suspensionReason && (
                       <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 max-w-sm mx-auto">
@@ -832,7 +832,7 @@ export default function VirementsView({
                   {/* Professional Confirmation Summary Card */}
                   <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl text-xs space-y-2.5 text-left max-w-sm mx-auto border border-slate-100 dark:border-slate-800">
                     <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                      <span>Montant</span>
+                      <span>Montant de l'opération</span>
                       <span className="text-base font-bold font-mono text-slate-900 dark:text-white">
                         {formatCurrency(completedTransfer?.amount ?? (parseFloat(transferAmount) || 0))}
                       </span>
@@ -856,7 +856,7 @@ export default function VirementsView({
                       </span>
                     </div>
                     <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
-                      <span>Référence bancaire</span>
+                      <span>Référence de l'opération</span>
                       <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
                         {completedTransfer?.providerTransferId || completedTransfer?.reference || 'VIR-DEMO'}
                       </span>
@@ -864,7 +864,9 @@ export default function VirementsView({
                     <div className="flex justify-between items-center text-slate-500 dark:text-slate-400 pt-2 border-t border-dashed border-slate-200 dark:border-slate-800">
                       <span>Statut</span>
                       <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getTransferStatusColor(completedTransfer?.status || 'Validé')}`}>
-                        {completedTransfer?.status || 'Validé'}
+                        {!isOfficialBankConfirmed && !isPendingOrHold && !isFailed && !isCancelled
+                          ? 'Simulation terminée'
+                          : completedTransfer?.status || 'Validé'}
                       </span>
                     </div>
                   </div>
