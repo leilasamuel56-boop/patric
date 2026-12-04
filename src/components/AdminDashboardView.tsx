@@ -15,10 +15,8 @@ import {
   KeyRound,
   Lock,
   LogOut,
-  Mail,
   PauseCircle,
   RefreshCw,
-  Send,
   ShieldAlert,
   ShieldCheck,
   Users,
@@ -31,10 +29,9 @@ import {
   loginAdmin,
   reconcileCreditAdminApi,
   resolveTransferReviewAdminApi,
-  sendAdminTestEmailApi,
   suspendTransferAdminApi
 } from '../services/api';
-import type { AdminOverviewData, EmailLogRecord, Transaction } from '../types';
+import type { AdminOverviewData, Transaction } from '../types';
 
 interface AdminDashboardViewProps {
   adminToken: string | null;
@@ -51,7 +48,6 @@ type AdminSection =
   | 'ledger'
   | 'beneficiaries'
   | 'fees'
-  | 'emails'
   | 'audit';
 
 export default function AdminDashboardView({
@@ -95,11 +91,6 @@ export default function AdminDashboardView({
   const [creditNotes, setCreditNotes] = useState('');
   const [creditSubmitting, setCreditSubmitting] = useState(false);
 
-  // Email preview & test
-  const [selectedEmailLog, setSelectedEmailLog] = useState<EmailLogRecord | null>(null);
-  const [testEmailTarget, setTestEmailTarget] = useState('ingbelgium0@gmail.com');
-  const [sendingTestEmail, setSendingTestEmail] = useState(false);
-
   useEffect(() => {
     if (!adminToken) {
       getAdminAuthStatus()
@@ -114,9 +105,6 @@ export default function AdminDashboardView({
     try {
       const data = await fetchAdminOverview(token);
       setOverview(data);
-      if (data.providerStatus?.adminContactEmail) {
-        setTestEmailTarget(data.providerStatus.adminContactEmail);
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Impossible de charger les données administrateur.';
       setOverviewError(msg);
@@ -189,13 +177,10 @@ export default function AdminDashboardView({
     setSuspendSubmitting(true);
     setActionMessage(null);
     try {
-      const res = await suspendTransferAdminApi(adminToken, suspendTarget.id, suspendReason);
-      const emailSummary = res.emailLogs
-        .map((l) => `${l.recipient_email}: ${l.delivery_status}`)
-        .join(' | ');
+      await suspendTransferAdminApi(adminToken, suspendTarget.id, suspendReason);
       setActionMessage({
         type: 'success',
-        text: `Transfert ${suspendTarget.reference} suspendu. Notifications enregistrées (${emailSummary || 'aucune adresse'}).`
+        text: `Transfert ${suspendTarget.reference} suspendu et fonds placés en réserve sécurisée.`
       });
       setSuspendTarget(null);
       setSuspendReason('');
@@ -217,19 +202,16 @@ export default function AdminDashboardView({
     setReviewSubmitting(true);
     setActionMessage(null);
     try {
-      const res = await resolveTransferReviewAdminApi(
+      await resolveTransferReviewAdminApi(
         adminToken,
         reviewTarget.id,
         reviewOutcome,
         reviewReason,
         Number(reviewExtendedHours || 48)
       );
-      const emailSummary = res.emailLogs
-        .map((l) => `${l.recipient_email}: ${l.delivery_status}`)
-        .join(' | ');
       setActionMessage({
         type: 'success',
-        text: `Décision "${reviewOutcome}" appliquée sur ${reviewTarget.reference}. Seconde notification enregistrée (${emailSummary}).`
+        text: `Décision "${reviewOutcome}" appliquée sur ${reviewTarget.reference}.`
       });
       setReviewTarget(null);
       setReviewReason('');
@@ -282,31 +264,6 @@ export default function AdminDashboardView({
     }
   };
 
-  const handleSendTestEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminToken) return;
-    setSendingTestEmail(true);
-    setActionMessage(null);
-    try {
-      const res = await sendAdminTestEmailApi(adminToken, testEmailTarget);
-      setActionMessage({
-        type: res.emailLog.delivery_status === 'sent' ? 'success' : 'error',
-        text:
-          res.emailLog.delivery_status === 'sent'
-            ? `E-mail de test envoyé à ${res.emailLog.recipient_email} via ${res.emailLog.provider}.`
-            : `Statut envoi : ${res.emailLog.delivery_status} — ${res.emailLog.error_message || 'Configuration requise.'}`
-      });
-      await loadOverview(adminToken);
-    } catch (err) {
-      setActionMessage({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Échec du test e-mail.'
-      });
-    } finally {
-      setSendingTestEmail(false);
-    }
-  };
-
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'validé':
@@ -356,8 +313,8 @@ export default function AdminDashboardView({
 
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
             {authInitialized === false
-              ? 'Aucun mot de passe administrateur n\'est encore défini. Définissez votre mot de passe maître (min. 8 caractères) pour sécuriser l\'accès au contrôle des transactions et notifications.'
-              : 'Authentification requise pour consulter le registre comptable, gérer les transferts suspendus, vérifier les frais et superviser les e-mails.'}
+              ? 'Aucun mot de passe administrateur n\'est encore défini. Définissez votre mot de passe maître (min. 8 caractères) pour sécuriser l\'accès au contrôle des transactions et du grand livre.'
+              : 'Authentification requise pour consulter le registre comptable, gérer les transferts et vérifier les frais.'}
           </p>
 
           <form onSubmit={handleAuthSubmit} className="space-y-4">
@@ -438,7 +395,7 @@ export default function AdminDashboardView({
             Tableau de bord Administrateur
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Contrôle des écritures comptables, virements suspendus, frais réels et e-mails automatiques.
+            Contrôle des écritures comptables, gestion des virements et suivi du grand livre.
           </p>
         </div>
 
@@ -520,24 +477,16 @@ export default function AdminDashboardView({
             </div>
 
             <div className="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm">
-              <span className="text-[10px] font-mono uppercase text-slate-400">Prestataires & Alertes</span>
+              <span className="text-[10px] font-mono uppercase text-slate-400">Infrastructure</span>
               <div className="mt-1.5 space-y-1 text-xs">
                 <p className="font-semibold text-slate-800 dark:text-slate-200">
-                  Paiement :{' '}
+                  Système :{' '}
                   <span className="font-mono text-blue-600 dark:text-blue-400">
-                    {overview.providerStatus.stripeConfigured ? 'Stripe Connecté' : 'Registre interne (Stripe non configuré)'}
+                    {overview.providerStatus.demoMode ? 'Démonstration SQLite interne' : 'Registre interne'}
                   </span>
                 </p>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">
-                  E-mails :{' '}
-                  <span className="font-mono text-blue-600 dark:text-blue-400">
-                    {overview.providerStatus.emailConfigured
-                      ? overview.providerStatus.emailProvider.toUpperCase()
-                      : 'Clé SMTP/Resend requise'}
-                  </span>
-                </p>
-                <p className="text-[10px] text-slate-400 truncate">
-                  Admin : {overview.providerStatus.adminContactEmail}
+                <p className="text-[11px] text-slate-400">
+                  Écritures comptables atomiques activées
                 </p>
               </div>
             </div>
@@ -551,7 +500,6 @@ export default function AdminDashboardView({
               { id: 'ledger', label: `Grand Livre (${overview.ledgerEntries.length})`, icon: <BookOpen className="w-3.5 h-3.5" /> },
               { id: 'beneficiaries', label: `Bénéficiaires (${overview.beneficiaries.length})`, icon: <Users className="w-3.5 h-3.5" /> },
               { id: 'fees', label: `Frais réels (${overview.fees.length})`, icon: <FileCheck2 className="w-3.5 h-3.5" /> },
-              { id: 'emails', label: `E-mails (${overview.emailLogs.length})`, icon: <Mail className="w-3.5 h-3.5" /> },
               { id: 'audit', label: `Audit (${overview.auditLogs.length})`, icon: <ShieldAlert className="w-3.5 h-3.5" /> }
             ].map((tab) => (
               <button
@@ -658,7 +606,7 @@ export default function AdminDashboardView({
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 hover:bg-amber-100 transition"
                           >
                             <PauseCircle className="w-3.5 h-3.5" />
-                            Suspendre & Notifier
+                            Suspendre le transfert
                           </button>
                         )}
 
@@ -673,7 +621,7 @@ export default function AdminDashboardView({
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Décision de réexamen (24–72h)
+                          Décision de réexamen
                         </button>
                       )}
                     </div>
@@ -849,77 +797,7 @@ export default function AdminDashboardView({
             </div>
           )}
 
-          {/* 6. Email Logs & Test */}
-          {activeSection === 'emails' && (
-            <div className="space-y-4">
-              <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-100 dark:border-slate-800 space-y-3">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Tester l'envoi d'e-mails automatiques
-                </h3>
-                <form onSubmit={handleSendTestEmail} className="flex flex-col sm:flex-row gap-2.5">
-                  <input
-                    id="admin-test-email-input"
-                    type="email"
-                    required
-                    value={testEmailTarget}
-                    onChange={(e) => setTestEmailTarget(e.target.value)}
-                    className="flex-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
-                  />
-                  <button
-                    id="admin-test-email-submit-btn"
-                    type="submit"
-                    disabled={sendingTestEmail}
-                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    {sendingTestEmail ? 'Envoi...' : 'Envoyer e-mail test'}
-                  </button>
-                </form>
-              </div>
-
-              <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-100 dark:border-slate-800 space-y-3">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Journal des e-mails de notification ({overview.emailLogs.length})
-                </h3>
-                {overview.emailLogs.length === 0 ? (
-                  <p className="text-xs text-slate-400">Aucun e-mail généré pour le moment.</p>
-                ) : (
-                  <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
-                    {overview.emailLogs.map((log) => (
-                      <div
-                        key={log.id}
-                        onClick={() => setSelectedEmailLog(log)}
-                        className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 hover:border-blue-300 cursor-pointer transition space-y-1 text-xs"
-                      >
-                        <div className="flex flex-wrap justify-between items-center gap-2">
-                          <span className="font-bold text-slate-900 dark:text-white">{log.subject}</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              log.delivery_status === 'sent'
-                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                : log.delivery_status === 'not_configured'
-                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
-                                  : 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
-                            }`}
-                          >
-                            {log.delivery_status} ({log.provider})
-                          </span>
-                        </div>
-                        <p className="text-slate-500">
-                          À : <span className="font-mono">{log.recipient_email}</span> ({log.recipient_role}) · {log.sent_at}
-                        </p>
-                        {log.error_message && (
-                          <p className="text-[11px] text-amber-600 dark:text-amber-400">{log.error_message}</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* 7. Audit Logs */}
+          {/* 6. Audit Logs */}
           {activeSection === 'audit' && (
             <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-100 dark:border-slate-800 space-y-3">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -962,7 +840,7 @@ export default function AdminDashboardView({
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              Cette action place les fonds en réserve sécurisée et déclenche automatiquement la 1ère notification e-mail (« Notification de suspension temporaire de votre transfert ») vers le destinataire et {overview?.providerStatus.adminContactEmail}.
+              Cette action place les fonds en réserve sécurisée dans le grand livre.
             </p>
             <form onSubmit={handleSuspendSubmit} className="space-y-3">
               <div className="space-y-1">
@@ -1019,7 +897,7 @@ export default function AdminDashboardView({
                   {
                     id: 'verified_released',
                     label: 'A. Vérification réussie — Valider le transfert',
-                    desc: 'Libère la réserve et confirme l\'exécution comptable avec e-mail de confirmation.'
+                    desc: 'Libère la réserve et confirme l\'exécution comptable.'
                   },
                   {
                     id: 'extended',
@@ -1092,43 +970,10 @@ export default function AdminDashboardView({
                   disabled={reviewSubmitting}
                   className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
                 >
-                  {reviewSubmitting ? 'Validation...' : 'Enregistrer & Notifier'}
+                  {reviewSubmitting ? 'Validation...' : 'Enregistrer la décision'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Email Body Preview Modal */}
-      {selectedEmailLog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
-            <div className="flex justify-between items-start gap-2">
-              <div>
-                <span className="text-[10px] font-mono uppercase text-blue-600 font-bold">
-                  {selectedEmailLog.notification_kind} · {selectedEmailLog.delivery_status}
-                </span>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
-                  {selectedEmailLog.subject}
-                </h3>
-                <p className="text-xs text-slate-400 font-mono mt-0.5">
-                  À : {selectedEmailLog.recipient_email}
-                </p>
-              </div>
-              <button onClick={() => setSelectedEmailLog(null)} className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <pre className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 text-xs whitespace-pre-wrap font-sans text-slate-700 dark:text-slate-200 max-h-80 overflow-y-auto">
-              {selectedEmailLog.body}
-            </pre>
-            <button
-              onClick={() => setSelectedEmailLog(null)}
-              className="w-full py-2.5 bg-blue-600 text-white rounded-xl text-xs font-semibold"
-            >
-              Fermer
-            </button>
           </div>
         </div>
       )}

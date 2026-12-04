@@ -64,7 +64,7 @@ export default function ProfilView({
   const [chatLog, setChatLog] = useState<Array<{ sender: 'user' | 'agent'; text: string; time: string }>>([
     { 
       sender: 'agent', 
-      text: 'Bonjour M. Lopez, je suis Éva, votre assistante Apex Concierge privée. Comment puis-je vous assister aujourd\'hui ?', 
+      text: 'Bonjour M. Lopez, je suis Éva, votre assistante Eko Concierge privée. Comment puis-je vous assister aujourd\'hui ?', 
       time: '08:00' 
     }
   ]);
@@ -162,8 +162,6 @@ export default function ProfilView({
     return 'bg-cyan-50 dark:bg-cyan-950/30 border-cyan-100 dark:border-cyan-900/30';
   };
 
-  const profileImg = '/src/assets/images/gerard_lopez_profile_1783774149491.jpg';
-
   return (
     <div id="profil-view" className="space-y-6 pb-24">
       {/* Header */}
@@ -179,13 +177,13 @@ export default function ProfilView({
         <div className="lg:col-span-5 space-y-4">
           <div className="p-6 bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col items-center text-center">
             <div className="relative group">
-              <div className="absolute -inset-1.5 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full blur opacity-40 group-hover:opacity-85 transition duration-500"></div>
-              <img 
-                src={profileImg} 
-                alt="Gérad Lopez" 
-                className="relative w-28 h-28 rounded-full object-cover border-4 border-white dark:border-slate-800 shadow-xl"
-                referrerPolicy="no-referrer"
-              />
+              <div className="absolute -inset-1.5 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full blur opacity-25 group-hover:opacity-50 transition duration-500"></div>
+              <div
+                aria-label="Icône de profil neutre de Gérad Lopez"
+                className="relative w-28 h-28 rounded-full bg-slate-100 dark:bg-slate-800 border-4 border-white dark:border-slate-700 shadow-xl flex items-center justify-center text-slate-500 dark:text-slate-300"
+              >
+                <User className="w-12 h-12" strokeWidth={1.75} />
+              </div>
               <span className="absolute bottom-1 right-1 w-5 h-5 bg-emerald-500 border-2 border-white dark:border-slate-800 rounded-full"></span>
             </div>
 
@@ -414,7 +412,7 @@ export default function ProfilView({
 
             {/* Version and Brand */}
             <div className="pt-4 border-t border-slate-50 dark:border-slate-850 text-center text-[10px] text-slate-400 font-mono">
-              APEX PREMIUM BANKING CORPORATION • VERSION 2.4.1 (BUILD 99A2)
+              EKO BANQUE — DÉMONSTRATION • VERSION 2.4.1 (BUILD 99A2)
             </div>
           </div>
 
@@ -590,7 +588,7 @@ export default function ProfilView({
                     <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 border-2 border-slate-900 rounded-full"></span>
                   </div>
                   <div>
-                    <h4 className="font-bold text-sm">Éva • Apex Conciergerie</h4>
+                    <h4 className="font-bold text-sm">Éva • Eko Conciergerie</h4>
                     <span className="text-[10px] text-blue-200 font-semibold font-mono uppercase tracking-wider">Ligne Client Privilège</span>
                   </div>
                 </div>

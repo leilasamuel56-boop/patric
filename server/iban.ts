@@ -68,26 +68,43 @@ export const SEPA_COUNTRY_CODES = new Set([
   'ES', 'SE', 'CH', 'GB', 'AD', 'VA'
 ]);
 
+export function normalizeElectronicIbanServer(rawIban: string): string {
+  return rawIban.replace(/[\s\u00A0\u202F]+/g, '').toUpperCase();
+}
+
 export function formatIbanGroupedServer(rawIban: string): string {
-  const clean = rawIban.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const clean = normalizeElectronicIbanServer(rawIban).replace(/[^A-Z0-9]/g, '');
   return clean.replace(/(.{4})(?=.)/g, '$1 ').trim();
 }
 
-export function verifyIbanMod97Server(electronicIban: string): boolean {
-  if (electronicIban.length < 5) return false;
+export function verifyIbanMod97Server(rawIban: string): boolean {
+  const electronicIban = normalizeElectronicIbanServer(rawIban);
+  if (electronicIban.length < 5 || !/^[A-Z0-9]+$/.test(electronicIban)) {
+    return false;
+  }
+
+  // Move the 4 leading characters (country code + check digits) to the end
   const rearranged = electronicIban.slice(4) + electronicIban.slice(0, 4);
 
-  let remainder = 0;
+  // Convert letters A-Z -> 10-35 and keep digits 0-9
+  let numericString = '';
   for (let i = 0; i < rearranged.length; i++) {
     const ch = rearranged.charCodeAt(i);
     if (ch >= 48 && ch <= 57) {
-      remainder = (remainder * 10 + (ch - 48)) % 97;
+      numericString += rearranged[i];
     } else if (ch >= 65 && ch <= 90) {
-      remainder = (remainder * 100 + (ch - 55)) % 97;
+      numericString += String(ch - 55);
     } else {
       return false;
     }
   }
+
+  // Piecewise MOD-97 calculation avoiding integer overflow
+  let remainder = 0;
+  for (let i = 0; i < numericString.length; i++) {
+    remainder = (remainder * 10 + (numericString.charCodeAt(i) - 48)) % 97;
+  }
+
   return remainder === 1;
 }
 
@@ -99,7 +116,9 @@ export function validateServerEuropeanIban(
   if (!trimmed) {
     return { isValid: false, error: 'IBAN requis.', formattedIban: '', electronicIban: '' };
   }
-  if (/[^A-Za-z0-9\s]/.test(trimmed)) {
+
+  const electronic = normalizeElectronicIbanServer(trimmed);
+  if (/[^A-Z0-9]/.test(electronic)) {
     return {
       isValid: false,
       error: 'L\'IBAN ne doit contenir que des lettres, des chiffres et des espaces.',
@@ -108,9 +127,17 @@ export function validateServerEuropeanIban(
     };
   }
 
-  const electronic = trimmed.replace(/\s+/g, '').toUpperCase();
   const formatted = formatIbanGroupedServer(electronic);
   const prefix = electronic.slice(0, 2);
+
+  if (!/^[A-Z]{2}$/.test(prefix)) {
+    return {
+      isValid: false,
+      error: 'L\'IBAN doit commencer par un code pays à 2 lettres (ex : FR).',
+      formattedIban: formatted,
+      electronicIban: electronic
+    };
+  }
 
   if (expectedCountryCode && prefix !== expectedCountryCode.toUpperCase()) {
     const expectedCountry = SERVER_EUROPEAN_IBAN_COUNTRIES.find(
@@ -137,7 +164,7 @@ export function validateServerEuropeanIban(
   if (electronic.length !== country.ibanLength) {
     return {
       isValid: false,
-      error: `Longueur IBAN invalide pour ${country.name} (${country.ibanCode}) : ${country.ibanLength} caractères attendus.`,
+      error: `Longueur IBAN invalide pour ${country.name} (${country.ibanCode}) : ${country.ibanLength} caractères attendus (actuellement ${electronic.length}).`,
       formattedIban: formatted,
       electronicIban: electronic
     };
@@ -146,7 +173,7 @@ export function validateServerEuropeanIban(
   if (!/^\d{2}$/.test(electronic.slice(2, 4))) {
     return {
       isValid: false,
-      error: 'Clé de contrôle IBAN invalide.',
+      error: `Clé de contrôle IBAN invalide après ${country.ibanCode} (2 chiffres requis).`,
       formattedIban: formatted,
       electronicIban: electronic
     };
@@ -155,7 +182,7 @@ export function validateServerEuropeanIban(
   if (!country.bbanPattern.test(electronic.slice(4))) {
     return {
       isValid: false,
-      error: `Structure IBAN invalide pour ${country.name} (${country.ibanCode}).`,
+      error: `Structure bancaire IBAN invalide pour ${country.name} (${country.ibanCode}).`,
       formattedIban: formatted,
       electronicIban: electronic
     };

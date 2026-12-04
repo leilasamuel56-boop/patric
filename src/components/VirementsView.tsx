@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Send, UserPlus, History, User, CreditCard, ChevronRight, Check, X,
@@ -77,9 +77,9 @@ export default function VirementsView({
   const [transferReason, setTransferReason] = useState<string>('');
   const [transferDate, setTransferDate] = useState<string>(todayIso);
   const [transferRecipientEmail, setTransferRecipientEmail] = useState<string>('');
-  const [holdForComplianceReview, setHoldForComplianceReview] = useState<boolean>(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => `vir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const [isSubmittingTransfer, setIsSubmittingTransfer] = useState<boolean>(false);
+  const isSubmittingTransferRef = useRef<boolean>(false);
   const [completedTransfer, setCompletedTransfer] = useState<Transfer | null>(null);
   const [formError, setFormError] = useState<string>('');
   
@@ -191,7 +191,8 @@ export default function VirementsView({
 
   // Process and finalize the transfer via backend database ledger
   const handleConfirmBiometrics = async () => {
-    if (!selectedBen || isSubmittingTransfer) return;
+    if (!selectedBen || isSubmittingTransfer || isSubmittingTransferRef.current) return;
+    isSubmittingTransferRef.current = true;
     const amountNum = parseFloat(transferAmount);
     setIsSubmittingTransfer(true);
     setFormError('');
@@ -207,11 +208,7 @@ export default function VirementsView({
         amount: amountNum,
         reason: transferReason.trim(),
         executionDate: transferDate,
-        idempotencyKey,
-        holdForComplianceReview,
-        suspensionReason: holdForComplianceReview
-          ? 'Contrôle de sécurité réglementaire déclenché lors de l\'émission du transfert (examen 24 à 72h).'
-          : undefined
+        idempotencyKey
       });
       setCompletedTransfer(result.transfer);
       setCurrentStep('success');
@@ -221,6 +218,7 @@ export default function VirementsView({
       );
       setCurrentStep('enter_details');
     } finally {
+      isSubmittingTransferRef.current = false;
       setIsSubmittingTransfer(false);
     }
   };
@@ -232,7 +230,6 @@ export default function VirementsView({
     setTransferReason('');
     setTransferDate(todayIso);
     setTransferRecipientEmail('');
-    setHoldForComplianceReview(false);
     setCompletedTransfer(null);
     setManualCountryCode('FR');
     setManualIban('');
@@ -396,9 +393,18 @@ export default function VirementsView({
   };
 
   const getTransferStatusColor = (status: Transfer['status']) => {
-    if (status === 'Reçu') return 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/40';
-    if (status === 'Programmé' || status === 'Suspendu') return 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900/40';
-    if (status === 'Bloqué' || status === 'Échoué') return 'text-red-600 bg-red-50 dark:text-red-400 dark:bg-red-950/40 border border-red-100 dark:border-red-900/40';
+    if (status === 'Validé' || status === 'Reçu' || status === 'Envoyé') {
+      return 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/40';
+    }
+    if (status === 'En attente' || status === 'Programmé' || status === 'Suspendu' || status === 'En cours') {
+      return 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900/40';
+    }
+    if (status === 'Échoué') {
+      return 'text-red-600 bg-red-50 dark:text-red-400 dark:bg-red-950/40 border border-red-100 dark:border-red-900/40';
+    }
+    if (status === 'Annulé' || status === 'Bloqué') {
+      return 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-800 border border-slate-200 dark:border-slate-700';
+    }
     return 'text-blue-600 bg-blue-50 dark:text-blue-400 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900/40';
   };
 
@@ -647,7 +653,7 @@ export default function VirementsView({
 
                   <div className="space-y-1">
                     <label className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Adresse e-mail du destinataire (pour notifications)
+                      Adresse e-mail du destinataire
                     </label>
                     <div className="relative">
                       <Mail className="absolute left-3.5 top-3.5 w-5 h-5 text-blue-500" />
@@ -676,19 +682,6 @@ export default function VirementsView({
                       />
                     </div>
                   </div>
-
-                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800 cursor-pointer text-xs">
-                    <input
-                      id="transfer-compliance-hold-checkbox"
-                      type="checkbox"
-                      checked={holdForComplianceReview}
-                      onChange={(e) => setHoldForComplianceReview(e.target.checked)}
-                      className="mt-0.5 rounded accent-blue-600"
-                    />
-                    <span className="text-slate-600 dark:text-slate-300">
-                      Soumettre à un contrôle de conformité préalable (suspension temporaire 24–72h avec notification e-mail).
-                    </span>
-                  </label>
 
                   <button
                     id="transfer-details-submit-btn"
@@ -770,30 +763,41 @@ export default function VirementsView({
               <motion.div 
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
-                className="space-y-4 text-center py-6"
+                className="space-y-5 text-center py-4"
               >
                 <div className={`mx-auto p-4 rounded-full w-20 h-20 flex items-center justify-center shadow-lg ${
-                  completedTransfer?.status === 'Suspendu'
+                  completedTransfer?.status === 'En attente' || completedTransfer?.status === 'Suspendu' || completedTransfer?.status === 'Programmé'
                     ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 shadow-amber-500/10'
-                    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 shadow-emerald-500/10'
+                    : completedTransfer?.status === 'Échoué'
+                      ? 'bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 shadow-red-500/10'
+                      : completedTransfer?.status === 'Annulé' || completedTransfer?.status === 'Bloqué'
+                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shadow-slate-500/10'
+                        : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 shadow-emerald-500/10'
                 }`}>
-                  {completedTransfer?.status === 'Suspendu' ? (
+                  {completedTransfer?.status === 'En attente' || completedTransfer?.status === 'Suspendu' || completedTransfer?.status === 'Programmé' || completedTransfer?.status === 'Échoué' ? (
                     <AlertCircle className="w-12 h-12" />
+                  ) : completedTransfer?.status === 'Annulé' || completedTransfer?.status === 'Bloqué' ? (
+                    <X className="w-12 h-12" />
                   ) : (
                     <CheckCircle2 className="w-12 h-12" />
                   )}
                 </div>
 
                 <div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50 mb-2">
+                    Opération de démonstration
+                  </span>
                   <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-                    {completedTransfer?.status === 'Suspendu'
-                      ? 'Transfert enregistré — Contrôle en cours (24–72h)'
-                      : completedTransfer?.status === 'Programmé'
-                        ? 'Virement programmé avec succès !'
-                        : 'Virement enregistré et débité !'}
+                    {completedTransfer?.status === 'En attente' || completedTransfer?.status === 'Suspendu' || completedTransfer?.status === 'Programmé'
+                      ? 'Virement de démonstration en attente'
+                      : completedTransfer?.status === 'Échoué'
+                        ? 'Virement de démonstration échoué'
+                        : completedTransfer?.status === 'Annulé' || completedTransfer?.status === 'Bloqué'
+                          ? 'Virement de démonstration annulé'
+                          : 'Virement de démonstration validé'}
                   </h3>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto">
-                    Le montant de <span className="font-bold text-slate-900 dark:text-white">{formatCurrency(parseFloat(transferAmount))}</span> vers {selectedBen.name} a été inscrit au registre comptable.
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto">
+                    Cette opération de démonstration met à jour votre solde d'essai et l'historique des virements. Aucun transfert bancaire réel n'est exécuté.
                   </p>
                   {completedTransfer?.suspensionReason && (
                     <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 max-w-sm mx-auto">
@@ -802,8 +806,44 @@ export default function VirementsView({
                   )}
                 </div>
 
-                <div className="inline-flex items-center gap-1.5 py-1 px-3 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 text-xs font-mono">
-                  REF: {completedTransfer?.reference || 'VIR'}
+                {/* Professional Confirmation Summary Card */}
+                <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl text-xs space-y-2.5 text-left max-w-sm mx-auto border border-slate-100 dark:border-slate-800">
+                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                    <span>Montant</span>
+                    <span className="text-base font-bold font-mono text-slate-900 dark:text-white">
+                      {formatCurrency(completedTransfer?.amount ?? (parseFloat(transferAmount) || 0))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                    <span>Bénéficiaire</span>
+                    <span className="font-bold text-slate-900 dark:text-slate-100 truncate max-w-[190px]">
+                      {completedTransfer?.beneficiaryName || selectedBen.name}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                    <span>Date</span>
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      {completedTransfer?.date || transferDate}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                    <span>Heure</span>
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      {completedTransfer?.time || new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400">
+                    <span>Référence unique</span>
+                    <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                      {completedTransfer?.reference || 'VIR-DEMO'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-slate-500 dark:text-slate-400 pt-2 border-t border-dashed border-slate-200 dark:border-slate-800">
+                    <span>Statut</span>
+                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getTransferStatusColor(completedTransfer?.status || 'Validé')}`}>
+                      {completedTransfer?.status || 'Validé'}
+                    </span>
+                  </div>
                 </div>
 
                 <button
@@ -823,32 +863,81 @@ export default function VirementsView({
               <History className="w-5 h-5 text-blue-500" /> Historique des virements
             </h3>
 
-            <div className="space-y-2.5">
-              {transfers.map((tr) => (
-                <div
-                  key={tr.id}
-                  className="flex items-center justify-between p-4 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl shadow-sm"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
-                      <Send className="w-5 h-5 text-blue-500" />
-                    </div>
-                    <div>
-                      <p className="font-bold text-sm text-slate-900 dark:text-white">{tr.beneficiaryName}</p>
-                      <p className="text-xs text-slate-400 font-mono mt-0.5 truncate max-w-[200px]">{tr.iban}</p>
-                    </div>
-                  </div>
-
-                  <div className="text-right">
-                    <p className={`text-sm font-bold font-mono ${tr.status === 'Reçu' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
-                      {tr.status === 'Reçu' ? '+' : '-'}{tr.amount.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' })}
-                    </p>
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold mt-1 ${getTransferStatusColor(tr.status)}`}>
-                      {tr.status}
-                    </span>
-                  </div>
+            <div className="space-y-3">
+              {transfers.length === 0 ? (
+                <div className="p-6 text-center bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl text-xs text-slate-400">
+                  Aucun virement enregistré pour le moment.
                 </div>
-              ))}
+              ) : (
+                transfers.map((tr) => {
+                  const matchedBen = beneficiaries.find(
+                    (b) => b.iban.replace(/\s+/g, '').toUpperCase() === tr.iban.replace(/\s+/g, '').toUpperCase()
+                  );
+                  const resolvedBank = tr.bankName || matchedBen?.bank || 'Virement SEPA';
+                  const isIncoming = tr.status === 'Reçu';
+
+                  return (
+                    <div
+                      key={tr.id}
+                      id={`transfer-history-item-${tr.id}`}
+                      className="p-4 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl shadow-sm space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className={`p-2.5 rounded-xl shrink-0 ${isIncoming ? 'bg-emerald-50 dark:bg-emerald-950/40' : 'bg-slate-50 dark:bg-slate-800'}`}>
+                            {isIncoming ? (
+                              <ArrowDownLeft className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <ArrowUpRight className="w-5 h-5 text-blue-500" />
+                            )}
+                          </div>
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                              {tr.beneficiaryName}
+                            </p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+                              <Landmark className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="font-medium">{resolvedBank}</span>
+                              <span className="text-slate-300 dark:text-slate-700">·</span>
+                              <span className="font-mono text-[11px] break-all">{tr.iban}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <p className={`text-sm font-bold font-mono ${isIncoming ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
+                            {isIncoming ? '+' : '\u2212'}
+                            {tr.amount.toLocaleString('fr-FR', {
+                              style: 'currency',
+                              currency: tr.currency || 'EUR',
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2
+                            })}
+                          </p>
+                          <div className="flex items-center justify-end gap-1.5 mt-1">
+                            <span className="text-[10px] font-mono text-slate-400">Démonstration</span>
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${getTransferStatusColor(tr.status)}`}>
+                              {tr.status}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="truncate">
+                          <span className="text-slate-400">Motif :</span>{' '}
+                          <span className="font-medium text-slate-700 dark:text-slate-300">{tr.reason || 'Virement bancaire'}</span>
+                        </span>
+                        <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400 shrink-0">
+                          <span>{tr.date}{tr.time ? ` à ${tr.time}` : ''}</span>
+                          <span>·</span>
+                          <span className="font-semibold text-slate-500 dark:text-slate-300">{tr.reference}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

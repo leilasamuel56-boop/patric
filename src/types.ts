@@ -7,6 +7,7 @@ export type TransactionStatus =
   | 'validé'
   | 'en_attente'
   | 'échoué'
+  | 'annulé'
   | 'en_cours'
   | 'suspendu'
   | 'bloqué'
@@ -71,13 +72,24 @@ export interface Transfer {
   beneficiaryName: string;
   recipientEmail?: string;
   iban: string;
+  bankName?: string;
   amount: number;
   feeAmount?: number;
   currency?: string;
   reason: string;
   date: string;
   time?: string;
-  status: 'Envoyé' | 'Reçu' | 'Programmé' | 'Suspendu' | 'Bloqué' | 'En cours' | 'Échoué';
+  status:
+    | 'Validé'
+    | 'En attente'
+    | 'Échoué'
+    | 'Annulé'
+    | 'Reçu'
+    | 'Envoyé'
+    | 'Programmé'
+    | 'Suspendu'
+    | 'Bloqué'
+    | 'En cours';
   suspensionReason?: string;
   reviewOutcome?: string;
   provider?: string;
@@ -122,12 +134,8 @@ export interface AccountSummary {
 }
 
 export interface ProviderStatus {
-  paymentProvider: 'stripe' | 'internal_ledger';
-  stripeConfigured: boolean;
-  webhookConfigured: boolean;
-  emailConfigured: boolean;
-  emailProvider: 'resend' | 'smtp' | 'none';
-  adminContactEmail: string;
+  paymentProvider: 'internal_ledger';
+  demoMode: boolean;
 }
 
 export interface LedgerEntryRecord {
@@ -154,21 +162,6 @@ export interface FeeRecord {
   created_at: string;
 }
 
-export interface EmailLogRecord {
-  id: string;
-  transaction_id: string | null;
-  notification_kind: string;
-  recipient_email: string;
-  recipient_role: string;
-  subject: string;
-  body: string;
-  provider: string;
-  provider_message_id: string | null;
-  delivery_status: string;
-  error_message: string | null;
-  sent_at: string;
-}
-
 export interface AuditLogRecord {
   id: string;
   actor: string;
@@ -186,7 +179,6 @@ export interface AdminOverviewData {
   ledgerEntries: LedgerEntryRecord[];
   beneficiaries: Beneficiary[];
   fees: FeeRecord[];
-  emailLogs: EmailLogRecord[];
   auditLogs: AuditLogRecord[];
   providerEvents: Array<{
     id: string;

@@ -9,7 +9,6 @@ import type {
   AppNotification,
   Beneficiary,
   Card,
-  EmailLogRecord,
   ProviderStatus,
   Transaction,
   Transfer
@@ -132,7 +131,6 @@ export function executeTransferApi(token: string, payload: ExecuteTransferReques
     transfer: Transfer;
     account: { availableBalance: number; reservedBalance: number };
     deduplicated: boolean;
-    emailLogs: EmailLogRecord[];
   }>(
     '/api/transfers',
     {
@@ -215,7 +213,6 @@ export function suspendTransferAdminApi(
   return apiRequest<{
     transaction: Transaction;
     account: { availableBalance: number; reservedBalance: number };
-    emailLogs: EmailLogRecord[];
   }>(
     `/api/admin/transfers/${encodeURIComponent(txId)}/suspend`,
     {
@@ -236,7 +233,6 @@ export function resolveTransferReviewAdminApi(
   return apiRequest<{
     transaction: Transaction;
     account: { availableBalance: number; reservedBalance: number };
-    emailLogs: EmailLogRecord[];
   }>(
     `/api/admin/transfers/${encodeURIComponent(txId)}/review`,
     {
@@ -259,17 +255,6 @@ export function reconcileCreditAdminApi(
     {
       method: 'POST',
       body: JSON.stringify(payload)
-    },
-    adminToken
-  );
-}
-
-export function sendAdminTestEmailApi(adminToken: string, recipientEmail: string) {
-  return apiRequest<{ emailLog: EmailLogRecord }>(
-    '/api/admin/test-email',
-    {
-      method: 'POST',
-      body: JSON.stringify({ recipientEmail })
     },
     adminToken
   );

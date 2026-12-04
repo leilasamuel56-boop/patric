@@ -302,7 +302,8 @@ export default function TransactionsView({
 
                 <div className="text-right">
                   <p className={`text-base font-bold font-mono ${tx.amount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
-                    {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString('fr-FR', { style: 'currency', currency: tx.currency || 'EUR' })}
+                    {tx.amount > 0 ? '+' : '−'}
+                    {Math.abs(tx.amount).toLocaleString('fr-FR', { style: 'currency', currency: tx.currency || 'EUR' })}
                   </p>
                   <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold mt-1.5 border ${
                     tx.status === 'suspendu'
@@ -357,8 +358,8 @@ export default function TransactionsView({
                 </div>
                 <h3 className="text-lg font-bold tracking-tight text-white">{selectedTransaction.name}</h3>
                 <p className="text-2xl md:text-3xl font-mono font-bold mt-2 text-white">
-                  {selectedTransaction.amount > 0 ? '+' : ''}
-                  {formatCurrency(selectedTransaction.amount)}
+                  {selectedTransaction.amount > 0 ? '+' : '−'}
+                  {formatCurrency(Math.abs(selectedTransaction.amount))}
                 </p>
                 <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border mt-3 font-mono ${
                   selectedTransaction.status === 'suspendu'

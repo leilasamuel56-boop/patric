@@ -263,7 +263,7 @@ export const INITIAL_BENEFICIARIES: Beneficiary[] = [
     countryName: 'France',
     countryFlag: '🇫🇷',
     ibanCountryCode: 'FR',
-    iban: 'FR76 1000 2000 3000 4000 5678 911',
+    iban: 'FR64 1000 2000 3000 4000 5678 911',
     bank: 'Société Générale',
     email: 'marie.dubois@email.com',
     phone: '+33 6 12 34 56 78',
@@ -284,7 +284,7 @@ export const INITIAL_BENEFICIARIES: Beneficiary[] = [
     countryName: 'France',
     countryFlag: '🇫🇷',
     ibanCountryCode: 'FR',
-    iban: 'FR76 3002 4001 5002 0001 9876 543',
+    iban: 'FR28 3002 4001 5002 0001 9876 543',
     bank: 'Crédit Agricole',
     email: 't.bernard@email.com',
     phone: '+33 6 87 65 43 21',
@@ -305,7 +305,7 @@ export const INITIAL_BENEFICIARIES: Beneficiary[] = [
     countryName: 'France',
     countryFlag: '🇫🇷',
     ibanCountryCode: 'FR',
-    iban: 'FR76 2002 8000 9000 1100 2233 445',
+    iban: 'FR75 2002 8000 9000 1100 2233 445',
     bank: 'Banque Populaire',
     email: 'paul.martin@email.com',
     phones: []
@@ -317,7 +317,7 @@ export const INITIAL_BENEFICIARIES: Beneficiary[] = [
     countryName: 'France',
     countryFlag: '🇫🇷',
     ibanCountryCode: 'FR',
-    iban: 'FR76 4000 2200 9900 8800 7766 554',
+    iban: 'FR74 4000 2200 9900 8800 7766 554',
     bank: 'CIC',
     email: 'julie.robert@email.com',
     phone: '+33 7 44 55 66 77',
@@ -338,7 +338,7 @@ export const INITIAL_BENEFICIARIES: Beneficiary[] = [
     countryName: 'France',
     countryFlag: '🇫🇷',
     ibanCountryCode: 'FR',
-    iban: 'FR76 9999 8888 7777 6666 5555 444',
+    iban: 'FR65 9999 8888 7777 6666 5555 444',
     bank: 'BNP Paribas',
     email: 'finance@abc-corp.com',
     phones: []
@@ -349,16 +349,16 @@ export const INITIAL_TRANSFERS: Transfer[] = [
   {
     id: 'tr-1',
     beneficiaryName: 'Marie Dubois',
-    iban: 'FR76 1000 2000 3000 4000 5678 911',
+    iban: 'FR64 1000 2000 3000 4000 5678 911',
     amount: 350.00,
     reason: 'Remboursement vacances',
     date: '2026-07-08',
-    status: 'Envoyé'
+    status: 'Validé'
   },
   {
     id: 'tr-2',
     beneficiaryName: 'Thomas Bernard',
-    iban: 'FR76 3002 4001 5002 0001 9876 543',
+    iban: 'FR28 3002 4001 5002 0001 9876 543',
     amount: 120.00,
     reason: 'Cadeau anniversaire',
     date: '2026-07-06',
@@ -367,25 +367,25 @@ export const INITIAL_TRANSFERS: Transfer[] = [
   {
     id: 'tr-3',
     beneficiaryName: 'Paul Martin',
-    iban: 'FR76 2002 8000 9000 1100 2233 445',
+    iban: 'FR75 2002 8000 9000 1100 2233 445',
     amount: 1200.00,
     reason: 'Frais d\'agence et caution',
     date: '2026-07-04',
-    status: 'Envoyé'
+    status: 'Validé'
   },
   {
     id: 'tr-4',
     beneficiaryName: 'Julie Robert',
-    iban: 'FR76 4000 2200 9900 8800 7766 554',
+    iban: 'FR74 4000 2200 9900 8800 7766 554',
     amount: 500.00,
     reason: 'Virement récurrent épargne',
     date: '2026-07-15',
-    status: 'Programmé'
+    status: 'En attente'
   },
   {
     id: 'tr-5',
     beneficiaryName: 'Entreprise ABC',
-    iban: 'FR76 9999 8888 7777 6666 5555 444',
+    iban: 'FR65 9999 8888 7777 6666 5555 444',
     amount: 4500.00,
     reason: 'Facture prestation freelance',
     date: '2026-07-01',

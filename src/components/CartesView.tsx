@@ -259,7 +259,7 @@ export default function CartesView({
                   </span>
                 )}
               </div>
-              <span className="text-sm font-bold font-mono tracking-widest italic text-white/90">APEX</span>
+              <span className="text-sm font-bold font-mono tracking-widest italic text-white/90">EKO BANQUE</span>
             </div>
 
             {/* Chip icon graphic */}

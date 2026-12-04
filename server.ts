@@ -20,7 +20,6 @@ import {
   executeTransfer,
   getAccountRow,
   getProviderStatus,
-  handleStripeWebhook,
   recordAccountTransaction,
   resolveSuspendedTransfer,
   suspendTransfer,
@@ -28,7 +27,6 @@ import {
   type TransactionRow
 } from './server/banking.ts';
 import { db, logAudit, runAtomicTransaction } from './server/db.ts';
-import { ADMIN_CONTACT_EMAIL, dispatchAndLogEmail } from './server/email.ts';
 
 function getClientIp(req: Request): string {
   const fwd = req.headers['x-forwarded-for'];
@@ -59,6 +57,7 @@ function mapTransactionForClient(row: TransactionRow) {
       | 'validé'
       | 'en_attente'
       | 'échoué'
+      | 'annulé'
       | 'en_cours'
       | 'suspendu'
       | 'bloqué'
@@ -77,13 +76,20 @@ function mapTransactionForClient(row: TransactionRow) {
 }
 
 function mapTransferFromTransaction(row: TransactionRow) {
-  let status: 'Envoyé' | 'Reçu' | 'Programmé' | 'Suspendu' | 'Bloqué' | 'En cours' | 'Échoué' = 'Envoyé';
+  let status: 'Validé' | 'En attente' | 'Échoué' | 'Annulé' | 'Reçu' = 'Validé';
   if (row.direction === 'credit') status = 'Reçu';
-  else if (row.status === 'programmé') status = 'Programmé';
-  else if (row.status === 'suspendu') status = 'Suspendu';
-  else if (row.status === 'bloqué') status = 'Bloqué';
-  else if (row.status === 'en_cours') status = 'En cours';
-  else if (row.status === 'échoué') status = 'Échoué';
+  else if (
+    row.status === 'programmé' ||
+    row.status === 'suspendu' ||
+    row.status === 'en_cours' ||
+    row.status === 'en_attente'
+  ) {
+    status = 'En attente';
+  } else if (row.status === 'bloqué' || row.status === 'annulé') {
+    status = 'Annulé';
+  } else if (row.status === 'échoué') {
+    status = 'Échoué';
+  }
 
   return {
     id: row.id,
@@ -91,6 +97,7 @@ function mapTransferFromTransaction(row: TransactionRow) {
     beneficiaryName: row.direction === 'credit' ? row.sender_name : row.beneficiary_name,
     recipientEmail: row.recipient_email || undefined,
     iban: row.recipient_iban || '',
+    bankName: row.bank_name || undefined,
     amount: row.amount_cents / 100,
     feeAmount: row.fee_cents / 100,
     currency: row.currency,
@@ -265,22 +272,6 @@ function handleError(res: Response, error: unknown) {
 
 export function createApp(): Express {
   const app = express();
-
-  // Stripe Webhook MUST receive raw body BEFORE express.json()
-  app.post(
-    '/api/webhooks/stripe',
-    express.raw({ type: 'application/json' }),
-    async (req: Request, res: Response) => {
-      try {
-        const signature = req.headers['stripe-signature'];
-        const sigStr = Array.isArray(signature) ? signature[0] : signature;
-        const result = await handleStripeWebhook(req.body as Buffer, sigStr);
-        res.json(result);
-      } catch (err) {
-        handleError(res, err);
-      }
-    }
-  );
 
   app.use(express.json({ limit: '1mb' }));
 
@@ -557,8 +548,7 @@ export function createApp(): Express {
           availableBalance: result.account.available_balance_cents / 100,
           reservedBalance: result.account.reserved_balance_cents / 100
         },
-        deduplicated: result.deduplicated,
-        emailLogs: result.emailLogs
+        deduplicated: result.deduplicated
       });
     } catch (err) {
       handleError(res, err);
@@ -674,7 +664,6 @@ export function createApp(): Express {
       ).map(mapBeneficiaryRow);
 
       const fees = db.prepare('SELECT * FROM fees ORDER BY created_at DESC').all();
-      const emailLogs = db.prepare('SELECT * FROM email_logs ORDER BY sent_at DESC LIMIT 200').all();
       const auditLogs = db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200').all();
       const providerEvents = db
         .prepare('SELECT id, provider, event_id, event_type, processed, received_at FROM provider_events ORDER BY received_at DESC LIMIT 100')
@@ -696,7 +685,6 @@ export function createApp(): Express {
         ledgerEntries,
         beneficiaries,
         fees,
-        emailLogs,
         auditLogs,
         providerEvents,
         providerStatus: getProviderStatus()
@@ -720,8 +708,7 @@ export function createApp(): Express {
         account: {
           availableBalance: result.account.available_balance_cents / 100,
           reservedBalance: result.account.reserved_balance_cents / 100
-        },
-        emailLogs: result.emailLogs
+        }
       });
     } catch (err) {
       handleError(res, err);
@@ -752,8 +739,7 @@ export function createApp(): Express {
         account: {
           availableBalance: result.account.available_balance_cents / 100,
           reservedBalance: result.account.reserved_balance_cents / 100
-        },
-        emailLogs: result.emailLogs
+        }
       });
     } catch (err) {
       handleError(res, err);
@@ -786,24 +772,6 @@ export function createApp(): Express {
           reservedBalance: result.account.reserved_balance_cents / 100
         }
       });
-    } catch (err) {
-      handleError(res, err);
-    }
-  });
-
-  app.post('/api/admin/test-email', requireAdminAuth, async (req: Request, res: Response) => {
-    try {
-      const target = String(req.body?.recipientEmail || ADMIN_CONTACT_EMAIL).trim();
-      const log = await dispatchAndLogEmail({
-        transactionId: null,
-        notificationKind: 'admin_diagnostic_test',
-        recipientEmail: target,
-        recipientRole: 'test',
-        subject: 'Test système notification e-mail Ekobanque',
-        body: `Ceci est un message de vérification du service d'envoi e-mail Ekobanque.\nDate : ${new Date().toISOString()}\nContact administrateur configuré : ${ADMIN_CONTACT_EMAIL}`
-      });
-      logAudit('admin', 'EMAIL_TEST_DISPATCHED', 'email_log', log.id, { target, deliveryStatus: log.delivery_status }, getClientIp(req));
-      res.json({ emailLog: log });
     } catch (err) {
       handleError(res, err);
     }

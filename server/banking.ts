@@ -3,14 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import Stripe from 'stripe';
 import { db, logAudit, runAtomicTransaction } from './db.ts';
-import {
-  getEmailProviderStatus,
-  sendReviewOutcomeNotifications,
-  sendSuspensionNotifications,
-  type EmailLogRecord
-} from './email.ts';
 import { validateServerEuropeanIban } from './iban.ts';
 
 export class BankingError extends Error {
@@ -25,31 +18,14 @@ export class BankingError extends Error {
 }
 
 export interface ProviderStatusInfo {
-  paymentProvider: 'stripe' | 'internal_ledger';
-  stripeConfigured: boolean;
-  webhookConfigured: boolean;
-  emailConfigured: boolean;
-  emailProvider: 'resend' | 'smtp' | 'none';
-  adminContactEmail: string;
-}
-
-function getStripeClient(): Stripe | null {
-  const key = process.env.STRIPE_SECRET_KEY?.trim();
-  if (!key) return null;
-  return new Stripe(key);
+  paymentProvider: 'internal_ledger';
+  demoMode: boolean;
 }
 
 export function getProviderStatus(): ProviderStatusInfo {
-  const stripeConfigured = Boolean(process.env.STRIPE_SECRET_KEY?.trim());
-  const webhookConfigured = Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim());
-  const emailStatus = getEmailProviderStatus();
   return {
-    paymentProvider: stripeConfigured ? 'stripe' : 'internal_ledger',
-    stripeConfigured,
-    webhookConfigured,
-    emailConfigured: emailStatus.configured,
-    emailProvider: emailStatus.provider,
-    adminContactEmail: emailStatus.adminContactEmail
+    paymentProvider: 'internal_ledger',
+    demoMode: true
   };
 }
 
@@ -331,7 +307,6 @@ export interface TransferResult {
   transaction: TransactionRow;
   account: AccountRow;
   deduplicated: boolean;
-  emailLogs: EmailLogRecord[];
 }
 
 function generateReference(prefix = 'VIR'): string {
@@ -354,8 +329,7 @@ export async function executeTransfer(
       return {
         transaction: existing,
         account: getAccountRow(existing.account_id),
-        deduplicated: true,
-        emailLogs: []
+        deduplicated: true
       };
     }
   }
@@ -425,19 +399,13 @@ export async function executeTransfer(
     ? new Date(now.getTime() + 72 * 60 * 60 * 1000).toISOString().slice(0, 10)
     : null;
 
-  const stripeClient = getStripeClient();
-  const shouldCallStripe =
-    Boolean(input.executeViaProvider && stripeClient && !holdForReview && !isScheduledFuture);
-
   const initialStatus = holdForReview
     ? 'suspendu'
-    : shouldCallStripe
-      ? 'en_cours'
-      : isScheduledFuture
-        ? 'programmé'
-        : 'validé';
+    : isScheduledFuture
+      ? 'programmé'
+      : 'validé';
 
-  const shouldReserve = holdForReview || shouldCallStripe || isScheduledFuture;
+  const shouldReserve = holdForReview || isScheduledFuture;
 
   // Step 1: Atomic Debit & Ledger Recording inside SQLite IMMEDIATE transaction
   const createdState = runAtomicTransaction(() => {
@@ -489,14 +457,12 @@ export async function executeTransfer(
       suspensionReason,
       holdForReview ? 'pending' : 'none',
       reviewDeadline,
-      shouldCallStripe ? 'stripe' : 'internal_ledger',
+      'internal_ledger',
       holdForReview
         ? 'compliance_hold'
-        : shouldCallStripe
-          ? 'provider_pending'
-          : isScheduledFuture
-            ? 'scheduled_reserve'
-            : 'ledger_settled',
+        : isScheduledFuture
+          ? 'scheduled_reserve'
+          : 'ledger_settled',
       reason,
       `${ibanCheck.country!.name} (${ibanCheck.country!.ibanCode})`,
       executionDate,
@@ -561,7 +527,7 @@ export async function executeTransfer(
         recipientEmail,
         iban: ibanCheck.formattedIban,
         status: initialStatus,
-        provider: shouldCallStripe ? 'stripe' : 'internal_ledger'
+        provider: 'internal_ledger'
       },
       ipAddress
     );
@@ -572,183 +538,10 @@ export async function executeTransfer(
     };
   });
 
-  // Step 2: Optional real Stripe execution when explicitly configured & requested
-  if (shouldCallStripe && stripeClient) {
-    try {
-      const destinationId =
-        input.providerConnectedAccountId?.trim() ||
-        process.env.STRIPE_DEFAULT_DESTINATION_ACCOUNT?.trim();
-
-      let providerTransferId: string | null = null;
-      let realFeeCents = 0;
-      let providerStatus = 'succeeded';
-
-      if (destinationId) {
-        const stripeTransfer = await stripeClient.transfers.create(
-          {
-            amount: amountCents,
-            currency: createdState.account.currency.toLowerCase(),
-            destination: destinationId,
-            transfer_group: reference,
-            description: `${reason} (${ibanCheck.formattedIban})`,
-            metadata: {
-              ekobanque_reference: reference,
-              recipient_iban: ibanCheck.electronicIban,
-              recipient_email: recipientEmail || ''
-            }
-          },
-          { idempotencyKey: idempotencyKey || reference }
-        );
-        providerTransferId = stripeTransfer.id;
-      } else {
-        const payout = await stripeClient.payouts.create(
-          {
-            amount: amountCents,
-            currency: createdState.account.currency.toLowerCase(),
-            description: `Ekobanque ${reference} - ${beneficiaryName}`,
-            metadata: {
-              ekobanque_reference: reference,
-              recipient_iban: ibanCheck.electronicIban,
-              recipient_email: recipientEmail || ''
-            }
-          },
-          { idempotencyKey: idempotencyKey || reference }
-        );
-        providerTransferId = payout.id;
-        providerStatus = payout.status || 'pending';
-
-        if (payout.balance_transaction && typeof payout.balance_transaction === 'string') {
-          const bt = await stripeClient.balanceTransactions.retrieve(payout.balance_transaction);
-          if (bt.fee > 0) {
-            realFeeCents = bt.fee;
-          }
-        }
-      }
-
-      const settledIso = new Date().toISOString();
-      runAtomicTransaction(() => {
-        const acc = getAccountRow(createdState.account.id);
-        db.prepare(
-          `UPDATE accounts SET reserved_balance_cents = MAX(0, reserved_balance_cents - ?), updated_at = ? WHERE id = ?`
-        ).run(amountCents, settledIso, acc.id);
-
-        db.prepare(
-          `UPDATE transactions
-           SET status = ?, fee_cents = ?, provider_transfer_id = ?, provider_status = ?, updated_at = ?
-           WHERE id = ?`
-        ).run(
-          providerStatus === 'pending' ? 'en_cours' : 'validé',
-          realFeeCents,
-          providerTransferId,
-          providerStatus,
-          settledIso,
-          txId
-        );
-
-        db.prepare(
-          `INSERT INTO ledger_entries (id, transaction_id, account_id, entry_type, amount_cents, reserved_delta_cents, balance_after_cents, description, created_at)
-           VALUES (?, ?, ?, 'SETTLE_RESERVED', 0, ?, ?, ?, ?)`
-        ).run(
-          `led-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          txId,
-          acc.id,
-          -amountCents,
-          acc.available_balance_cents,
-          `Confirmation prestataire Stripe (${providerTransferId})`,
-          settledIso
-        );
-
-        if (realFeeCents > 0) {
-          db.prepare(
-            `INSERT INTO fees (id, transaction_id, amount_cents, currency, nature, justification, provider, reference, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'stripe', ?, ?)`
-          ).run(
-            `fee-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            txId,
-            realFeeCents,
-            acc.currency,
-            'Frais réels prestataire Stripe',
-            'Frais facturés par le prestataire de paiement lors du règlement',
-            providerTransferId || reference,
-            settledIso
-          );
-        }
-      });
-    } catch (providerErr) {
-      // Real provider execution failed -> release & refund reserved funds atomically
-      const errMsg =
-        providerErr instanceof Error ? providerErr.message : 'Échec exécution prestataire Stripe';
-      const failIso = new Date().toISOString();
-
-      runAtomicTransaction(() => {
-        const acc = getAccountRow(createdState.account.id);
-        const restoredAvailable = acc.available_balance_cents + amountCents;
-        const nextReserved = Math.max(0, acc.reserved_balance_cents - amountCents);
-
-        db.prepare(
-          `UPDATE accounts SET available_balance_cents = ?, reserved_balance_cents = ?, updated_at = ? WHERE id = ?`
-        ).run(restoredAvailable, nextReserved, failIso, acc.id);
-
-        db.prepare(
-          `UPDATE transactions SET status = 'échoué', provider_status = 'provider_rejected', suspension_reason = ?, updated_at = ? WHERE id = ?`
-        ).run(errMsg, failIso, txId);
-
-        db.prepare(
-          `INSERT INTO ledger_entries (id, transaction_id, account_id, entry_type, amount_cents, reserved_delta_cents, balance_after_cents, description, created_at)
-           VALUES (?, ?, ?, 'REFUND_CREDIT', ?, ?, ?, ?, ?)`
-        ).run(
-          `led-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          txId,
-          acc.id,
-          amountCents,
-          -amountCents,
-          restoredAvailable,
-          `Restitution automatique suite au rejet prestataire : ${errMsg}`,
-          failIso
-        );
-
-        logAudit(
-          'stripe_provider',
-          'TRANSFER_PROVIDER_FAILED_REFUNDED',
-          'transaction',
-          txId,
-          { reference, error: errMsg },
-          ipAddress
-        );
-      });
-
-      throw new BankingError(
-        `Le prestataire Stripe a refusé le transfert et les fonds réservés ont été restitués : ${errMsg}`,
-        502,
-        'PROVIDER_REJECTED'
-      );
-    }
-  }
-
-  let emailLogs: EmailLogRecord[] = [];
-  if (holdForReview) {
-    emailLogs = await sendSuspensionNotifications({
-      transactionId: txId,
-      reference,
-      senderName: createdState.account.holder_name,
-      beneficiaryName,
-      recipientEmail,
-      iban: ibanCheck.formattedIban,
-      amountCents,
-      feeCents: 0,
-      currency: createdState.account.currency,
-      date: executionDate,
-      time: timeStr,
-      suspensionReason: suspensionReason!,
-      reviewDeadline: reviewDeadline!
-    });
-  }
-
   return {
-    transaction: db.prepare('SELECT * FROM transactions WHERE id = ?').get(txId) as unknown as TransactionRow,
-    account: getAccountRow(createdState.account.id),
-    deduplicated: false,
-    emailLogs
+    transaction: createdState.tx,
+    account: createdState.account,
+    deduplicated: false
   };
 }
 
@@ -959,26 +752,9 @@ export async function suspendTransfer(
     return db.prepare('SELECT * FROM transactions WHERE id = ?').get(tx.id) as unknown as TransactionRow;
   });
 
-  const emailLogs = await sendSuspensionNotifications({
-    transactionId: updated.id,
-    reference: updated.reference,
-    senderName: updated.sender_name,
-    beneficiaryName: updated.beneficiary_name,
-    recipientEmail: updated.recipient_email,
-    iban: updated.recipient_iban,
-    amountCents: updated.amount_cents,
-    feeCents: updated.fee_cents,
-    currency: updated.currency,
-    date: updated.date,
-    time: updated.time,
-    suspensionReason: cleanReason,
-    reviewDeadline
-  });
-
   return {
     transaction: updated,
-    account: getAccountRow(updated.account_id),
-    emailLogs
+    account: getAccountRow(updated.account_id)
   };
 }
 
@@ -1120,138 +896,8 @@ export async function resolveSuspendedTransfer(
     return db.prepare('SELECT * FROM transactions WHERE id = ?').get(tx.id) as unknown as TransactionRow;
   });
 
-  const emailLogs = await sendReviewOutcomeNotifications({
-    transactionId: updated.id,
-    reference: updated.reference,
-    senderName: updated.sender_name,
-    beneficiaryName: updated.beneficiary_name,
-    recipientEmail: updated.recipient_email,
-    iban: updated.recipient_iban,
-    amountCents: updated.amount_cents,
-    feeCents: updated.fee_cents,
-    currency: updated.currency,
-    outcome,
-    realReason: cleanReason,
-    reviewDeadline: nextDeadline
-  });
-
   return {
     transaction: updated,
-    account: getAccountRow(updated.account_id),
-    emailLogs
+    account: getAccountRow(updated.account_id)
   };
-}
-
-export async function handleStripeWebhook(rawBody: Buffer, signature: string | undefined) {
-  const stripeClient = getStripeClient();
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
-  if (!stripeClient || !webhookSecret) {
-    throw new BankingError(
-      'Webhook Stripe non configuré (STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET manquants).',
-      503,
-      'WEBHOOK_NOT_CONFIGURED'
-    );
-  }
-  if (!signature) {
-    throw new BankingError('En-tête stripe-signature manquant.', 400, 'MISSING_SIGNATURE');
-  }
-
-  let event: Stripe.Event;
-  try {
-    event = stripeClient.webhooks.constructEvent(rawBody, signature, webhookSecret);
-  } catch (err) {
-    throw new BankingError(
-      `Signature webhook invalide : ${err instanceof Error ? err.message : 'Erreur'}`,
-      400,
-      'INVALID_WEBHOOK_SIGNATURE'
-    );
-  }
-
-  const existing = db
-    .prepare('SELECT id FROM provider_events WHERE event_id = ?')
-    .get(event.id);
-  if (existing) {
-    return { received: true, deduplicated: true, eventType: event.type };
-  }
-
-  const nowIso = new Date().toISOString();
-
-  runAtomicTransaction(() => {
-    db.prepare(
-      `INSERT INTO provider_events (id, provider, event_id, event_type, payload_json, processed, received_at)
-       VALUES (?, 'stripe', ?, ?, ?, 1, ?)`
-    ).run(
-      `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      event.id,
-      event.type,
-      JSON.stringify(event),
-      nowIso
-    );
-
-    const obj = event.data.object as { id?: string; failure_message?: string; metadata?: Record<string, string> };
-    const providerTransferId = obj.id;
-    if (!providerTransferId) return;
-
-    const tx = db
-      .prepare('SELECT * FROM transactions WHERE provider_transfer_id = ?')
-      .get(providerTransferId) as unknown as TransactionRow | undefined;
-
-    if (!tx) return;
-
-    if (event.type === 'payout.paid' || event.type === 'transfer.created') {
-      const acc = getAccountRow(tx.account_id);
-      const nextReserved = Math.max(0, acc.reserved_balance_cents - tx.amount_cents);
-      db.prepare(
-        `UPDATE accounts SET reserved_balance_cents = ?, updated_at = ? WHERE id = ?`
-      ).run(nextReserved, nowIso, acc.id);
-
-      db.prepare(
-        `UPDATE transactions SET status = 'validé', provider_status = ?, updated_at = ? WHERE id = ?`
-      ).run(event.type, nowIso, tx.id);
-    } else if (
-      event.type === 'payout.failed' ||
-      event.type === 'payout.canceled' ||
-      event.type === 'transfer.reversed'
-    ) {
-      if (tx.status !== 'échoué' && tx.status !== 'bloqué') {
-        const acc = getAccountRow(tx.account_id);
-        const restoredAvailable = acc.available_balance_cents + tx.amount_cents;
-        const nextReserved = Math.max(0, acc.reserved_balance_cents - tx.amount_cents);
-
-        db.prepare(
-          `UPDATE accounts SET available_balance_cents = ?, reserved_balance_cents = ?, updated_at = ? WHERE id = ?`
-        ).run(restoredAvailable, nextReserved, nowIso, acc.id);
-
-        db.prepare(
-          `UPDATE transactions SET status = 'échoué', provider_status = ?, suspension_reason = ?, updated_at = ? WHERE id = ?`
-        ).run(
-          event.type,
-          obj.failure_message || `Échec ou annulation signalée par Stripe (${event.type})`,
-          nowIso,
-          tx.id
-        );
-
-        db.prepare(
-          `INSERT INTO ledger_entries (id, transaction_id, account_id, entry_type, amount_cents, reserved_delta_cents, balance_after_cents, description, created_at)
-           VALUES (?, ?, ?, 'REFUND_CREDIT', ?, ?, ?, ?, ?)`
-        ).run(
-          `led-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          tx.id,
-          acc.id,
-          tx.amount_cents,
-          -tx.amount_cents,
-          restoredAvailable,
-          `Remboursement suite à événement Stripe ${event.type}`,
-          nowIso
-        );
-      }
-    }
-
-    logAudit('stripe_webhook', `WEBHOOK_${event.type.toUpperCase()}`, 'transaction', tx.id, {
-      eventId: event.id,
-      providerTransferId
-    });
-  });
-
-  return { received: true, deduplicated: false, eventType: event.type };
 }

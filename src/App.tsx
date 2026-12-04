@@ -25,6 +25,7 @@ import {
   updateCardApi,
   type BootstrapPayload
 } from './services/api';
+import { validateEuropeanIban } from './data/europeanIbanCountries';
 import {
   INITIAL_BENEFICIARIES,
   INITIAL_CARDS,
@@ -58,7 +59,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<string>('accueil');
 
   // Server-backed Core Banking States
-  const [balance, setBalance] = useState<number>(38000);
+  const [balance, setBalance] = useState<number>(58000);
   const [reservedBalance, setReservedBalance] = useState<number>(0);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
@@ -92,15 +93,30 @@ export default function App() {
     setNotifications((prev) => (prev.length > 0 ? prev : INITIAL_NOTIFICATIONS));
   }, []);
 
-  const refreshClientState = useCallback(async () => {
-    if (!clientToken) return;
+  const refreshClientState = useCallback(async (tokenOverride?: string | null) => {
+    const token = tokenOverride ?? clientToken;
+    if (!token) return;
     try {
-      const data = await fetchBootstrap(clientToken);
+      const data = await fetchBootstrap(token);
       applyBootstrap(data);
     } catch {
       // If token expired, session will require re-auth on action
     }
   }, [clientToken, applyBootstrap]);
+
+  const ensureBackendClientToken = useCallback(async (): Promise<string | null> => {
+    if (clientToken) return clientToken;
+    if (typeof window !== 'undefined' && window.location.hostname.includes('netlify')) {
+      return null;
+    }
+    try {
+      const res = await loginBiometric();
+      setClientToken(res.token);
+      return res.token;
+    } catch {
+      return null;
+    }
+  }, [clientToken]);
 
   // Synchronize Dark Mode Class on Document
   useEffect(() => {
@@ -215,50 +231,131 @@ export default function App() {
 
   // Real Backend-Backed State Actions
   const handleExecuteTransfer = async (payload: ExecuteTransferSubmission) => {
-    if (!clientToken) {
-      throw new Error('Session expirée. Veuillez vous reconnecter.');
+    const activeToken = await ensureBackendClientToken();
+
+    if (activeToken) {
+      const res = await executeTransferApi(activeToken, payload);
+      setBalance(res.account.availableBalance);
+      setReservedBalance(res.account.reservedBalance);
+      setTransactions((prev) =>
+        prev.some((t) => t.id === res.transaction.id) ? prev : [res.transaction, ...prev]
+      );
+      setTransfers((prev) =>
+        prev.some((t) => t.id === res.transfer.id) ? prev : [res.transfer, ...prev]
+      );
+      await refreshClientState(activeToken);
+      return {
+        transaction: res.transaction,
+        transfer: res.transfer
+      };
     }
-    const res = await executeTransferApi(clientToken, payload);
-    setBalance(res.account.availableBalance);
-    setReservedBalance(res.account.reservedBalance);
-    await refreshClientState();
+
+    // Fallback when running without Express backend (e.g. static preview host)
+    const fallbackCountry = payload.countryCode || payload.iban.replace(/\s+/g, '').slice(0, 2).toUpperCase() || 'FR';
+    const ibanValidation = validateEuropeanIban(payload.iban, fallbackCountry);
+    if (!ibanValidation.isValid) {
+      throw new Error(ibanValidation.error || 'IBAN européen invalide.');
+    }
+
+    const amountCents = Math.round(payload.amount * 100);
+    const balanceCents = Math.round(balance * 100);
+    if (amountCents <= 0 || amountCents > balanceCents) {
+      throw new Error(`Solde insuffisant. Votre solde disponible est de ${formatCurrency(balance)}.`);
+    }
+
+    const now = new Date();
+    const reference = `VIR-${Math.floor(100000 + Math.random() * 900000)}`;
+    const txId = `tx-local-${Date.now()}`;
+    const newTx: Transaction = {
+      id: txId,
+      name: `Virement vers ${payload.beneficiaryName}`,
+      senderName: 'Gérard Lopez',
+      beneficiaryName: payload.beneficiaryName,
+      category: 'Virement',
+      amount: -payload.amount,
+      currency: 'EUR',
+      feeAmount: 0,
+      date: payload.executionDate || now.toISOString().slice(0, 10),
+      time: now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+      status: 'validé',
+      reference,
+      paymentMethod: 'Virement bancaire SEPA',
+      notes: payload.reason,
+      recipientIban: payload.iban,
+      recipientEmail: payload.recipientEmail,
+      direction: 'debit',
+      provider: 'internal_ledger'
+    };
+    const newTransfer: Transfer = {
+      id: txId,
+      beneficiaryName: payload.beneficiaryName,
+      iban: payload.iban,
+      bankName: payload.bankName || 'Banque européenne',
+      amount: payload.amount,
+      currency: 'EUR',
+      reason: payload.reason,
+      date: newTx.date,
+      time: newTx.time,
+      status: 'Validé',
+      reference,
+      recipientEmail: payload.recipientEmail,
+      feeAmount: 0
+    };
+
+    setBalance((balanceCents - amountCents) / 100);
+    setTransactions((prev) => [newTx, ...prev]);
+    setTransfers((prev) => [newTransfer, ...prev]);
+
     return {
-      transaction: res.transaction,
-      transfer: res.transfer
+      transaction: newTx,
+      transfer: newTransfer
     };
   };
 
   const handleAddBeneficiary = async (newBen: Omit<Beneficiary, 'id'>) => {
-    if (!clientToken) {
-      throw new Error('Session expirée. Veuillez vous reconnecter.');
+    const activeToken = await ensureBackendClientToken();
+    if (!activeToken) {
+      const localBen: Beneficiary = {
+        ...newBen,
+        id: `ben-added-${Date.now()}`
+      };
+      setBeneficiaries((prev) => [localBen, ...prev]);
+      return;
     }
-    const res = await createBeneficiaryApi(clientToken, newBen);
+    const res = await createBeneficiaryApi(activeToken, newBen);
     setBeneficiaries((prev) => [res.beneficiary, ...prev]);
-    await refreshClientState();
+    await refreshClientState(activeToken);
   };
 
   const handleUpdateBeneficiary = async (updatedBen: Beneficiary) => {
-    if (!clientToken) {
-      throw new Error('Session expirée. Veuillez vous reconnecter.');
+    const activeToken = await ensureBackendClientToken();
+    if (!activeToken) {
+      setBeneficiaries((prev) => prev.map((b) => (b.id === updatedBen.id ? updatedBen : b)));
+      return;
     }
-    const res = await updateBeneficiaryApi(clientToken, updatedBen);
+    const res = await updateBeneficiaryApi(activeToken, updatedBen);
     setBeneficiaries((prev) => prev.map((b) => (b.id === res.beneficiary.id ? res.beneficiary : b)));
   };
 
   const handleAddNewCard = async (newCard: Card) => {
-    if (!clientToken) return;
-    const res = await createCardApi(clientToken, newCard);
+    const activeToken = await ensureBackendClientToken();
+    if (!activeToken) {
+      setCards((prev) => [...prev, newCard]);
+      return;
+    }
+    const res = await createCardApi(activeToken, newCard);
     setCards((prev) => [...prev, res.card]);
   };
 
   const handleUpdateCardSettings = async (cardId: string, settings: Partial<Card>) => {
-    if (!clientToken) return;
+    const activeToken = await ensureBackendClientToken();
     setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, ...settings } : c)));
+    if (!activeToken) return;
     try {
-      const res = await updateCardApi(clientToken, cardId, settings);
+      const res = await updateCardApi(activeToken, cardId, settings);
       setCards((prev) => prev.map((c) => (c.id === cardId ? res.card : c)));
     } catch {
-      await refreshClientState();
+      await refreshClientState(activeToken);
     }
   };
 
@@ -294,10 +391,11 @@ export default function App() {
   };
 
   const handleChangePassword = async (oldPassword: string, newPassword: string) => {
-    if (!clientToken) {
+    const activeToken = await ensureBackendClientToken();
+    if (!activeToken) {
       throw new Error('Session expirée.');
     }
-    await changeClientPassword(clientToken, oldPassword, newPassword);
+    await changeClientPassword(activeToken, oldPassword, newPassword);
   };
 
   // Currency Converter formatter
@@ -317,6 +415,7 @@ export default function App() {
     return convertedValue.toLocaleString('fr-FR', {
       style: 'currency',
       currency: code,
+      minimumFractionDigits: 2,
       maximumFractionDigits: 2
     });
   };
@@ -433,7 +532,7 @@ export default function App() {
             >
               {/* Header / Brand */}
               <div className="flex justify-between items-center max-w-md mx-auto w-full pt-4">
-                <span className="font-mono text-sm tracking-widest font-extrabold text-blue-400">APEX BANQUE</span>
+                <span className="font-mono text-sm tracking-widest font-extrabold text-blue-400">EKO BANQUE — DÉMONSTRATION</span>
                 <button
                   id="lockscreen-admin-btn"
                   type="button"
@@ -557,7 +656,7 @@ export default function App() {
               {/* Top Micro-Bar */}
               <div className="flex justify-between items-center py-2.5 mb-4 border-b border-slate-100 dark:border-slate-800/60">
                 <span className="font-mono text-xs font-bold tracking-widest text-slate-400">
-                  👑 APEX BANKING GROUP
+                  EKO BANQUE — DÉMONSTRATION
                 </span>
 
                 <div className="flex items-center gap-2.5">
@@ -668,17 +767,25 @@ export default function App() {
 
                 <h3 className="text-lg font-bold tracking-tight text-white">{selectedTx.name}</h3>
                 <p className="text-3xl font-mono font-bold mt-2 text-white">
-                  {selectedTx.amount > 0 ? '+' : ''}
-                  {formatCurrency(selectedTx.amount)}
+                  {selectedTx.amount > 0 ? '+' : '\u2212'}
+                  {formatCurrency(Math.abs(selectedTx.amount))}
                 </p>
                 <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border mt-3 font-mono ${
-                  selectedTx.status === 'suspendu'
+                  selectedTx.status === 'suspendu' || selectedTx.status === 'en_attente' || selectedTx.status === 'programmé' || selectedTx.status === 'en_cours'
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                    : selectedTx.status === 'bloqué' || selectedTx.status === 'échoué'
+                    : selectedTx.status === 'bloqué' || selectedTx.status === 'échoué' || selectedTx.status === 'annulé'
                       ? 'bg-red-500/20 text-red-300 border-red-500/30'
                       : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                 }`}>
-                  {selectedTx.status === 'validé' ? 'Paiement validé' : selectedTx.status}
+                  {selectedTx.status === 'validé'
+                    ? 'Validé'
+                    : selectedTx.status === 'en_attente' || selectedTx.status === 'programmé' || selectedTx.status === 'suspendu' || selectedTx.status === 'en_cours'
+                      ? 'En attente'
+                      : selectedTx.status === 'échoué'
+                        ? 'Échoué'
+                        : selectedTx.status === 'annulé' || selectedTx.status === 'bloqué'
+                          ? 'Annulé'
+                          : selectedTx.status}
                 </div>
               </div>
 

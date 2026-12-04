@@ -238,7 +238,7 @@ function seedInitialDataIfEmpty(): void {
   const nowIso = new Date().toISOString();
 
   runAtomicTransaction(() => {
-    // 1. Seed Main Account (38 000.00 EUR)
+    // 1. Seed Main Account (58 000.00 EUR)
     db.prepare(
       `INSERT INTO accounts (id, account_number, holder_name, iban, bic, currency, available_balance_cents, reserved_balance_cents, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -249,13 +249,13 @@ function seedInitialDataIfEmpty(): void {
       'FR76 3000 4000 5500 0000 1234 567',
       'BNPAFRPPXXX',
       'EUR',
-      3800000,
+      5800000,
       0,
       nowIso
     );
 
-    // 2. Seed Client PIN ("01418" hashed with scrypt)
-    const { hash, salt } = hashSecret('01418');
+    // 2. Seed Client PIN ("01025" hashed with scrypt)
+    const { hash, salt } = hashSecret('01025');
     db.prepare(
       `INSERT OR IGNORE INTO auth_credentials (role, credential_hash, salt, updated_at)
        VALUES (?, ?, ?, ?)`
@@ -270,7 +270,7 @@ function seedInitialDataIfEmpty(): void {
         country_name: 'France',
         country_flag: '🇫🇷',
         iban_country_code: 'FR',
-        iban: 'FR76 1000 2000 3000 4000 5678 911',
+        iban: 'FR64 1000 2000 3000 4000 5678 911',
         bank: 'Société Générale',
         email: 'marie.dubois@email.com',
         phone: '+33 6 12 34 56 78',
@@ -283,7 +283,7 @@ function seedInitialDataIfEmpty(): void {
         country_name: 'France',
         country_flag: '🇫🇷',
         iban_country_code: 'FR',
-        iban: 'FR76 3002 4001 5002 0001 9876 543',
+        iban: 'FR28 3002 4001 5002 0001 9876 543',
         bank: 'Crédit Agricole',
         email: 't.bernard@email.com',
         phone: '+33 6 87 65 43 21',
@@ -296,7 +296,7 @@ function seedInitialDataIfEmpty(): void {
         country_name: 'France',
         country_flag: '🇫🇷',
         iban_country_code: 'FR',
-        iban: 'FR76 2002 8000 9000 1100 2233 445',
+        iban: 'FR75 2002 8000 9000 1100 2233 445',
         bank: 'Banque Populaire',
         email: 'paul.martin@email.com',
         phone: null,
@@ -309,7 +309,7 @@ function seedInitialDataIfEmpty(): void {
         country_name: 'France',
         country_flag: '🇫🇷',
         iban_country_code: 'FR',
-        iban: 'FR76 4000 2200 9900 8800 7766 554',
+        iban: 'FR74 4000 2200 9900 8800 7766 554',
         bank: 'CIC',
         email: 'julie.robert@email.com',
         phone: '+33 7 44 55 66 77',
@@ -322,7 +322,7 @@ function seedInitialDataIfEmpty(): void {
         country_name: 'France',
         country_flag: '🇫🇷',
         iban_country_code: 'FR',
-        iban: 'FR76 9999 8888 7777 6666 5555 444',
+        iban: 'FR65 9999 8888 7777 6666 5555 444',
         bank: 'BNP Paribas',
         email: 'finance@abc-corp.com',
         phone: null,
@@ -375,10 +375,10 @@ function seedInitialDataIfEmpty(): void {
       { id: 'tx-18', name: 'Canal+', date: '2026-06-08', time: '20:10', amount: -29.00, category: 'Abonnements', status: 'validé', paymentMethod: 'Prélèvement', reference: 'PRLV-CANALPLUS-TV', location: 'Internet', notes: 'Abonnement TV mensuel sport & ciné.', type: 'direct_debit' },
       { id: 'tx-19', name: 'Google One', date: '2026-06-06', time: '02:00', amount: -1.99, category: 'Abonnements', status: 'validé', paymentMethod: 'Prélèvement', reference: 'PRLV-GOOGLE-STORAGE', location: 'Internet', notes: 'Abonnement Google One 100 Go.', type: 'direct_debit' },
       // Seed historical transfers
-      { id: 'tr-1', name: 'Marie Dubois', date: '2026-07-08', time: '10:15', amount: -350.00, category: 'Virement', status: 'validé', paymentMethod: 'Virement', reference: 'VIR-HIST-001', location: 'Paris, France', notes: 'Remboursement vacances', type: 'transfer', iban: 'FR76 1000 2000 3000 4000 5678 911', email: 'marie.dubois@email.com', bank: 'Société Générale' },
-      { id: 'tr-2', name: 'Thomas Bernard', date: '2026-07-06', time: '16:20', amount: 120.00, category: 'Virement', status: 'validé', paymentMethod: 'Virement', reference: 'VIR-HIST-002', location: 'Paris, France', notes: 'Cadeau anniversaire', type: 'transfer', iban: 'FR76 3002 4001 5002 0001 9876 543', email: 't.bernard@email.com', bank: 'Crédit Agricole' },
-      { id: 'tr-3', name: 'Paul Martin', date: '2026-07-04', time: '09:40', amount: -1200.00, category: 'Virement', status: 'validé', paymentMethod: 'Virement', reference: 'VIR-HIST-003', location: 'Paris, France', notes: 'Frais d\'agence et caution', type: 'transfer', iban: 'FR76 2002 8000 9000 1100 2233 445', email: 'paul.martin@email.com', bank: 'Banque Populaire' },
-      { id: 'tr-4', name: 'Julie Robert', date: '2026-07-15', time: '08:00', amount: -500.00, category: 'Virement', status: 'programmé', paymentMethod: 'Virement', reference: 'VIR-HIST-004', location: 'Paris, France', notes: 'Virement récurrent épargne', type: 'transfer', iban: 'FR76 4000 2200 9900 8800 7766 554', email: 'julie.robert@email.com', bank: 'CIC' }
+      { id: 'tr-1', name: 'Marie Dubois', date: '2026-07-08', time: '10:15', amount: -350.00, category: 'Virement', status: 'validé', paymentMethod: 'Virement', reference: 'VIR-HIST-001', location: 'Paris, France', notes: 'Remboursement vacances', type: 'transfer', iban: 'FR64 1000 2000 3000 4000 5678 911', email: 'marie.dubois@email.com', bank: 'Société Générale' },
+      { id: 'tr-2', name: 'Thomas Bernard', date: '2026-07-06', time: '16:20', amount: 120.00, category: 'Virement', status: 'validé', paymentMethod: 'Virement', reference: 'VIR-HIST-002', location: 'Paris, France', notes: 'Cadeau anniversaire', type: 'transfer', iban: 'FR28 3002 4001 5002 0001 9876 543', email: 't.bernard@email.com', bank: 'Crédit Agricole' },
+      { id: 'tr-3', name: 'Paul Martin', date: '2026-07-04', time: '09:40', amount: -1200.00, category: 'Virement', status: 'validé', paymentMethod: 'Virement', reference: 'VIR-HIST-003', location: 'Paris, France', notes: 'Frais d\'agence et caution', type: 'transfer', iban: 'FR75 2002 8000 9000 1100 2233 445', email: 'paul.martin@email.com', bank: 'Banque Populaire' },
+      { id: 'tr-4', name: 'Julie Robert', date: '2026-07-15', time: '08:00', amount: -500.00, category: 'Virement', status: 'programmé', paymentMethod: 'Virement', reference: 'VIR-HIST-004', location: 'Paris, France', notes: 'Virement récurrent épargne', type: 'transfer', iban: 'FR74 4000 2200 9900 8800 7766 554', email: 'julie.robert@email.com', bank: 'CIC' }
     ];
 
     const insertTx = db.prepare(
@@ -440,9 +440,9 @@ function seedInitialDataIfEmpty(): void {
       'tx-4',
       'acc-main',
       'CREDIT_AVAILABLE',
-      3800000,
+      5800000,
       0,
-      3800000,
+      5800000,
       'Solde comptable initial vérifié du compte EDU-4587-9231-001',
       nowIso
     );
@@ -480,13 +480,76 @@ function ensureUpdatedDefaultClientPin(): void {
     cred &&
     (verifySecret('1234', cred.credential_hash, cred.salt) ||
       verifySecret('12345', cred.credential_hash, cred.salt) ||
-      verifySecret('01419', cred.credential_hash, cred.salt))
+      verifySecret('01419', cred.credential_hash, cred.salt) ||
+      verifySecret('01418', cred.credential_hash, cred.salt))
   ) {
-    const { hash, salt } = hashSecret('01418');
+    const { hash, salt } = hashSecret('01025');
     db.prepare('UPDATE auth_credentials SET credential_hash = ?, salt = ?, updated_at = ? WHERE role = ?')
       .run(hash, salt, new Date().toISOString(), 'client');
   }
 }
 
+function ensureValidSeededBeneficiaryIbans(): void {
+  const legacyToValid: Array<{ id: string; legacyIban: string; validIban: string }> = [
+    { id: 'ben-1', legacyIban: 'FR76 1000 2000 3000 4000 5678 911', validIban: 'FR64 1000 2000 3000 4000 5678 911' },
+    { id: 'ben-2', legacyIban: 'FR76 3002 4001 5002 0001 9876 543', validIban: 'FR28 3002 4001 5002 0001 9876 543' },
+    { id: 'ben-3', legacyIban: 'FR76 2002 8000 9000 1100 2233 445', validIban: 'FR75 2002 8000 9000 1100 2233 445' },
+    { id: 'ben-4', legacyIban: 'FR76 4000 2200 9900 8800 7766 554', validIban: 'FR74 4000 2200 9900 8800 7766 554' },
+    { id: 'ben-5', legacyIban: 'FR76 9999 8888 7777 6666 5555 444', validIban: 'FR65 9999 8888 7777 6666 5555 444' }
+  ];
+
+  const nowIso = new Date().toISOString();
+  const updateBen = db.prepare('UPDATE beneficiaries SET iban = ?, updated_at = ? WHERE id = ? AND iban = ?');
+  const updateTx = db.prepare('UPDATE transactions SET recipient_iban = ? WHERE recipient_iban = ?');
+
+  runAtomicTransaction(() => {
+    for (const item of legacyToValid) {
+      updateBen.run(item.validIban, nowIso, item.id, item.legacyIban);
+      updateTx.run(item.validIban, item.legacyIban);
+    }
+  });
+}
+
+function ensureDemoBalance58000(): void {
+  const account = db
+    .prepare('SELECT id, available_balance_cents, reserved_balance_cents FROM accounts WHERE id = ?')
+    .get('acc-main') as unknown as
+    | { id: string; available_balance_cents: number; reserved_balance_cents: number }
+    | undefined;
+  const openingLedger = db
+    .prepare('SELECT id, amount_cents, balance_after_cents FROM ledger_entries WHERE id = ?')
+    .get('led-opening-1') as unknown as
+    | { id: string; amount_cents: number; balance_after_cents: number }
+    | undefined;
+  const ledgerCountRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM ledger_entries')
+    .get() as unknown as { cnt: number };
+
+  if (
+    account &&
+    account.available_balance_cents === 3800000 &&
+    account.reserved_balance_cents === 0 &&
+    openingLedger &&
+    openingLedger.balance_after_cents === 3800000 &&
+    ledgerCountRow.cnt === 1
+  ) {
+    const nowIso = new Date().toISOString();
+    runAtomicTransaction(() => {
+      db.prepare('UPDATE accounts SET available_balance_cents = ?, updated_at = ? WHERE id = ?').run(
+        5800000,
+        nowIso,
+        'acc-main'
+      );
+      db.prepare('UPDATE ledger_entries SET amount_cents = ?, balance_after_cents = ? WHERE id = ?').run(
+        5800000,
+        5800000,
+        'led-opening-1'
+      );
+    });
+  }
+}
+
 seedInitialDataIfEmpty();
 ensureUpdatedDefaultClientPin();
+ensureValidSeededBeneficiaryIbans();
+ensureDemoBalance58000();

@@ -9,7 +9,7 @@ import {
   Eye, EyeOff, Send, UserPlus, QrCode, ArrowDownLeft, FileText, 
   ChevronRight, Calendar, Clock, ShoppingBag, Landmark, Coffee, 
   Plane, Smartphone, Music, ShieldCheck, Car, HelpCircle, 
-  MapPin, Clipboard, Download, Printer, Check, X, Camera 
+  MapPin, Clipboard, Download, Printer, Check, X, Camera, User 
 } from 'lucide-react';
 import {
   EUROPEAN_IBAN_COUNTRIES,
@@ -78,9 +78,6 @@ export default function HomeView({
     setCopiedField(field);
     setTimeout(() => setCopiedField(null), 2000);
   };
-
-  // Profile Image Path
-  const profileImg = '/src/assets/images/gerard_lopez_profile_1783774149491.jpg';
 
   // Get dynamic icon based on category
   const getCategoryIcon = (category: string, name: string) => {
@@ -214,13 +211,13 @@ export default function HomeView({
           className="relative group cursor-pointer"
           onClick={() => onNavigate('profil')}
         >
-          <div className="absolute -inset-1 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full blur opacity-30 group-hover:opacity-75 transition duration-500"></div>
-          <img 
-            src={profileImg} 
-            alt="Gérad Lopez" 
-            className="relative w-14 h-14 rounded-full object-cover border-2 border-white dark:border-slate-800 shadow-md"
-            referrerPolicy="no-referrer"
-          />
+          <div className="absolute -inset-1 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full blur opacity-25 group-hover:opacity-55 transition duration-500"></div>
+          <div
+            aria-label="Profil de Gérad Lopez"
+            className="relative w-14 h-14 rounded-full bg-slate-100 dark:bg-slate-800 border-2 border-white dark:border-slate-700 shadow-md flex items-center justify-center text-slate-500 dark:text-slate-300"
+          >
+            <User className="w-7 h-7" strokeWidth={1.75} />
+          </div>
         </motion.div>
       </div>
 
@@ -432,7 +429,8 @@ export default function HomeView({
 
               <div className="text-right">
                 <p className={`text-base font-bold font-mono ${tx.amount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
-                  {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString('fr-FR', { style: 'currency', currency: tx.currency || 'EUR' })}
+                  {tx.amount > 0 ? '+' : '−'}
+                  {Math.abs(tx.amount).toLocaleString('fr-FR', { style: 'currency', currency: tx.currency || 'EUR' })}
                 </p>
                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold mt-1 border ${
                   tx.status === 'suspendu'
@@ -658,7 +656,7 @@ export default function HomeView({
               <div id="rib-document" className="border border-slate-200 dark:border-slate-800 rounded-2xl p-6 bg-slate-50 dark:bg-slate-950 space-y-6 text-slate-800 dark:text-slate-100 font-sans text-xs shadow-inner">
                 <div className="flex justify-between items-start border-b border-slate-200 dark:border-slate-800 pb-4">
                   <div>
-                    <h4 className="text-sm font-bold text-blue-600 dark:text-blue-400 uppercase tracking-widest font-mono">APEX BANQUE</h4>
+                    <h4 className="text-sm font-bold text-blue-600 dark:text-blue-400 uppercase tracking-widest font-mono">EKO BANQUE — DÉMONSTRATION</h4>
                     <p className="text-[10px] text-slate-400 mt-1">Établissement de crédit agréé</p>
                   </div>
                   <div className="text-right">
@@ -676,7 +674,7 @@ export default function HomeView({
                   </div>
                   <div>
                     <h5 className="font-bold text-slate-900 dark:text-white uppercase mb-1">Domiciliation</h5>
-                    <p className="font-semibold text-slate-800 dark:text-slate-200">APEX PARIS HAUSSMANN</p>
+                    <p className="font-semibold text-slate-800 dark:text-slate-200">EKO BANQUE PARIS HAUSSMANN</p>
                     <p>40 Boulevard Haussmann</p>
                     <p>75009 Paris</p>
                   </div>

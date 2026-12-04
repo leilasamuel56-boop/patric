@@ -422,31 +422,44 @@ export function searchEuropeanIbanCountries(query: string): EuropeanIbanCountry[
   });
 }
 
+export function normalizeElectronicIban(rawIban: string): string {
+  return rawIban.replace(/[\s\u00A0\u202F]+/g, '').toUpperCase();
+}
+
 export function formatIbanGrouped(rawIban: string): string {
-  const clean = rawIban.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const clean = normalizeElectronicIban(rawIban).replace(/[^A-Z0-9]/g, '');
   return clean.replace(/(.{4})(?=.)/g, '$1 ').trim();
 }
 
 /**
- * ISO 7064 Mod 97-10 check on an electronic IBAN (no spaces, uppercase).
+ * ISO 7064 Mod 97-10 check (normalizes whitespace and case automatically).
  */
-export function verifyIbanMod97(electronicIban: string): boolean {
-  if (electronicIban.length < 5) return false;
+export function verifyIbanMod97(rawIban: string): boolean {
+  const electronicIban = normalizeElectronicIban(rawIban);
+  if (electronicIban.length < 5 || !/^[A-Z0-9]+$/.test(electronicIban)) {
+    return false;
+  }
+
+  // Move the 4 leading characters (country code + check digits) to the end
   const rearranged = electronicIban.slice(4) + electronicIban.slice(0, 4);
 
-  let remainder = 0;
+  // Convert letters A-Z -> 10-35 while preserving digits 0-9
+  let numericString = '';
   for (let i = 0; i < rearranged.length; i++) {
     const ch = rearranged.charCodeAt(i);
     if (ch >= 48 && ch <= 57) {
-      // Digit 0-9
-      remainder = (remainder * 10 + (ch - 48)) % 97;
+      numericString += rearranged[i];
     } else if (ch >= 65 && ch <= 90) {
-      // Letter A-Z -> 10-35
-      const val = ch - 55;
-      remainder = (remainder * 100 + val) % 97;
+      numericString += String(ch - 55);
     } else {
       return false;
     }
+  }
+
+  // Piecewise modulo 97 calculation over the numeric string
+  let remainder = 0;
+  for (let i = 0; i < numericString.length; i++) {
+    remainder = (remainder * 10 + (numericString.charCodeAt(i) - 48)) % 97;
   }
 
   return remainder === 1;
@@ -475,7 +488,8 @@ export function validateEuropeanIban(
     };
   }
 
-  if (/[^A-Za-z0-9\s]/.test(trimmed)) {
+  const electronic = normalizeElectronicIban(trimmed);
+  if (/[^A-Z0-9]/.test(electronic)) {
     return {
       isValid: false,
       error: 'L\'IBAN ne doit contenir que des lettres, des chiffres et des espaces.',
@@ -484,7 +498,6 @@ export function validateEuropeanIban(
     };
   }
 
-  const electronic = trimmed.replace(/\s+/g, '').toUpperCase();
   const formatted = formatIbanGrouped(electronic);
 
   // 1. Country prefix verification
