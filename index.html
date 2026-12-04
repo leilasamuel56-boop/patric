@@ -29,6 +29,7 @@
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js')
             .then((registration) => {
+              registration.update().catch(() => {});
               console.log('[PWA] Service Worker registered successfully:', registration.scope);
             })
             .catch((error) => {

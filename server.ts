@@ -284,6 +284,15 @@ export function createApp(): Express {
 
   app.use(express.json({ limit: '1mb' }));
 
+  app.use((req: Request, res: Response, next) => {
+    if (req.path.startsWith('/api/') || req.path === '/sw.js') {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, providerStatus: getProviderStatus() });
   });
@@ -293,7 +302,8 @@ export function createApp(): Express {
   // ===========================================================================
   app.post('/api/auth/login', (req: Request, res: Response) => {
     try {
-      const pin = String(req.body?.pin || '').trim();
+      const rawPin = req.body?.pin;
+      const pin = typeof rawPin === 'string' ? rawPin.trim() : String(rawPin ?? '').trim();
       if (!pin) {
         res.status(400).json({ error: 'Code PIN ou mot de passe requis.' });
         return;
@@ -317,7 +327,7 @@ export function createApp(): Express {
         `INSERT INTO notifications (id, account_id, title, message, date, time, read, type, created_at)
          VALUES (?, 'acc-main', 'Connexion réussie', 'Votre session bancaire Ekobanque est authentifiée.', ?, ?, 0, 'security', ?)`
       ).run(
-        `notif-${Date.now()}`,
+        `notif-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
         nowIso.slice(0, 10),
         now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         nowIso

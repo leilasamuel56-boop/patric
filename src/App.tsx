@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Home, Send, ReceiptText, CreditCard, User, Bell,
@@ -43,6 +43,8 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isBiometricsScanning, setIsBiometricsScanning] = useState(false);
+  const pinRef = useRef('');
+  const isLoggingInRef = useRef(false);
 
   // Active Tab State
   const [activeTab, setActiveTab] = useState<string>('accueil');
@@ -94,19 +96,25 @@ export default function App() {
     }
   }, [darkMode]);
 
-  // Handle Passcode Input against real SQLite backend
-  const handlePinInput = async (num: string) => {
-    if (pinCode.length >= 5 || isLoggingIn) return;
-    const nextPin = pinCode + num;
+  // Handle Passcode Input against real SQLite backend (string-safe, preserves leading zero)
+  const handlePinInput = useCallback(async (num: string) => {
+    const digit = String(num);
+    if (!/^\d$/.test(digit)) return;
+    if (pinRef.current.length >= 5 || isLoggingInRef.current) return;
+
+    const nextPin = `${pinRef.current}${digit}`;
+    pinRef.current = nextPin;
     setPinCode(nextPin);
     setAuthError('');
 
     if (nextPin.length === 5) {
+      isLoggingInRef.current = true;
       setIsLoggingIn(true);
       try {
-        const res = await loginClient(nextPin);
+        const res = await loginClient(String(nextPin));
         applyBootstrap(res.bootstrap);
         setClientToken(res.token);
+        pinRef.current = '';
         setPinCode('');
       } catch (err) {
         setAuthError(
@@ -114,20 +122,46 @@ export default function App() {
             ? err.message
             : 'Code d\'accès incorrect.'
         );
+        pinRef.current = '';
         setPinCode('');
       } finally {
+        isLoggingInRef.current = false;
         setIsLoggingIn(false);
       }
     }
-  };
+  }, [applyBootstrap]);
 
-  const handleBackspace = () => {
-    setPinCode((prev) => prev.slice(0, -1));
-  };
+  const handleBackspace = useCallback(() => {
+    if (isLoggingInRef.current) return;
+    const nextPin = pinRef.current.slice(0, -1);
+    pinRef.current = nextPin;
+    setPinCode(nextPin);
+    setAuthError('');
+  }, []);
+
+  // Support physical keyboard digits & Backspace on lockscreen
+  useEffect(() => {
+    if (clientToken || showAdminPanel) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (/^\d$/.test(event.key)) {
+        event.preventDefault();
+        void handlePinInput(event.key);
+      } else if (event.key === 'Backspace') {
+        event.preventDefault();
+        handleBackspace();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [clientToken, showAdminPanel, handlePinInput, handleBackspace]);
 
   // Biometric login against backend token issuer
   const handleBiometricLogin = async () => {
-    if (isBiometricsScanning || isLoggingIn) return;
+    if (isBiometricsScanning || isLoggingInRef.current) return;
+    isLoggingInRef.current = true;
     setIsBiometricsScanning(true);
     setAuthError('');
 
@@ -138,11 +172,14 @@ export default function App() {
       ]);
       applyBootstrap(res.bootstrap);
       setClientToken(res.token);
+      pinRef.current = '';
+      setPinCode('');
     } catch (err) {
       setAuthError(
         err instanceof Error ? err.message : 'Erreur d\'authentification biométrique.'
       );
     } finally {
+      isLoggingInRef.current = false;
       setIsBiometricsScanning(false);
     }
   };
@@ -151,7 +188,9 @@ export default function App() {
   const handleLogout = () => {
     setClientToken(null);
     setShowAdminPanel(false);
+    pinRef.current = '';
     setPinCode('');
+    setAuthError('');
     setActiveTab('accueil');
     setSelectedTx(null);
   };
@@ -434,6 +473,7 @@ export default function App() {
                     <motion.button
                       key={num}
                       id={`keypad-${num}-btn`}
+                      type="button"
                       whileTap={{ scale: 0.9 }}
                       disabled={isLoggingIn}
                       onClick={() => handlePinInput(num)}
@@ -445,6 +485,7 @@ export default function App() {
 
                   <motion.button
                     id="keypad-backspace-btn"
+                    type="button"
                     whileTap={{ scale: 0.9 }}
                     onClick={handleBackspace}
                     className="w-14 h-14 rounded-full bg-slate-950 border border-transparent font-bold text-sm flex items-center justify-center text-slate-400 hover:text-white transition-all font-mono"
@@ -454,6 +495,7 @@ export default function App() {
 
                   <motion.button
                     id="keypad-0-btn"
+                    type="button"
                     whileTap={{ scale: 0.9 }}
                     disabled={isLoggingIn}
                     onClick={() => handlePinInput('0')}
@@ -464,6 +506,7 @@ export default function App() {
 
                   <motion.button
                     id="keypad-biometrics-btn"
+                    type="button"
                     whileTap={{ scale: 0.9 }}
                     onClick={handleBiometricLogin}
                     className="w-14 h-14 rounded-full bg-blue-950/40 border border-blue-900/40 text-blue-400 hover:bg-blue-950 hover:text-blue-300 flex items-center justify-center transition-all shadow-md shadow-blue-500/5"
