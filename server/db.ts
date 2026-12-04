@@ -254,8 +254,8 @@ function seedInitialDataIfEmpty(): void {
       nowIso
     );
 
-    // 2. Seed Client PIN ("12345" hashed with scrypt if CLIENT_PIN env is unset)
-    const { hash, salt } = hashSecret('12345');
+    // 2. Seed Client PIN ("01419" hashed with scrypt)
+    const { hash, salt } = hashSecret('01419');
     db.prepare(
       `INSERT OR IGNORE INTO auth_credentials (role, credential_hash, salt, updated_at)
        VALUES (?, ?, ?, ?)`
@@ -476,8 +476,12 @@ function ensureUpdatedDefaultClientPin(): void {
     .prepare('SELECT credential_hash, salt FROM auth_credentials WHERE role = ?')
     .get('client') as unknown as { credential_hash: string; salt: string } | undefined;
 
-  if (cred && verifySecret('1234', cred.credential_hash, cred.salt)) {
-    const { hash, salt } = hashSecret('12345');
+  if (
+    cred &&
+    (verifySecret('1234', cred.credential_hash, cred.salt) ||
+      verifySecret('12345', cred.credential_hash, cred.salt))
+  ) {
+    const { hash, salt } = hashSecret('01419');
     db.prepare('UPDATE auth_credentials SET credential_hash = ?, salt = ?, updated_at = ? WHERE role = ?')
       .run(hash, salt, new Date().toISOString(), 'client');
   }
